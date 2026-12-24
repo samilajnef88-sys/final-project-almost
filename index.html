@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" style="background-color:#090a0c;color:#e8e6e1;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FRIENDS.EXE — 3D Custom Meme Horror Game</title>
+    <meta name="description" content="Upload photos of your friends and survive terrifying 3D Nextbot chases across five atmospheric horror maps." />
+    <meta property="og:title" content="FRIENDS.EXE — 3D Custom Meme Horror Game" />
+    <meta property="og:description" content="Upload photos of your friends and survive terrifying 3D Nextbot chases across five atmospheric horror maps." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-state="title" class="bg-[#090a0c] text-[#e8e6e1] overflow-hidden select-none" style="background-color:#090a0c;color:#e8e6e1;margin:0;">
+    <div id="root"></div>
+    <script>
+      (function () {
+        var shown = false;
+        function showBootError(msg) {
+          if (window.__FRIENDS_BOOTED__ || shown) return;
+          shown = true;
+          var root = document.getElementById('root');
+          if (!root) return;
+          var wrap = document.createElement('div');
+          wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:#090a0c;color:#e8e6e1;font-family:system-ui,sans-serif;padding:24px;';
+          var card = document.createElement('div');
+          card.style.cssText = 'max-width:440px;width:100%;border:1px solid rgba(217,38,50,0.45);background:#121012;padding:24px;display:flex;flex-direction:column;gap:12px;';
+          var h = document.createElement('h1');
+          h.textContent = 'Startup Error';
+          h.style.cssText = 'margin:0;font-size:22px;font-weight:700;color:#f0323f;';
+          var p = document.createElement('p');
+          p.textContent = String(msg || 'The game failed to finish loading.');
+          p.style.cssText = 'margin:0;font-size:12px;color:#b5b0b2;word-break:break-word;white-space:pre-wrap;';
+          var row = document.createElement('div');
+          row.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+          var reload = document.createElement('button');
+          reload.textContent = 'Reload Game';
+          reload.style.cssText = 'flex:1;padding:10px 14px;background:#d92632;color:#fff;border:0;font-weight:600;cursor:pointer;';
+          reload.onclick = function () { window.location.reload(); };
+          var reset = document.createElement('button');
+          reset.textContent = 'Reset Data';
+          reset.style.cssText = 'padding:10px 14px;background:transparent;color:#e8e6e1;border:1px solid rgba(232,230,225,0.25);cursor:pointer;';
+          reset.onclick = function () {
+            try { localStorage.clear(); } catch (e) {}
+            try { indexedDB.deleteDatabase('friends_exe_db'); } catch (e) {}
+            window.location.reload();
+          };
+          row.appendChild(reload);
+          row.appendChild(reset);
+          card.appendChild(h);
+          card.appendChild(p);
+          card.appendChild(row);
+          wrap.appendChild(card);
+          root.innerHTML = '';
+          root.appendChild(wrap);
+        }
+        window.addEventListener('error', function (e) {
+          var detail = e && e.message ? e.message : (e && e.target && e.target.src ? 'Failed to load ' + e.target.src : 'Unknown script error');
+          showBootError(detail);
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          showBootError(r && r.message ? r.message : String(r || 'Unhandled startup error'));
+        });
+        setTimeout(function () {
+          if (!window.__FRIENDS_BOOTED__) {
+            var root = document.getElementById('root');
+            if (!root || !root.firstChild) {
+              showBootError('Game scripts took too long to load. Try Reload Game or Reset Data.');
+            }
+          }
+        }, 8000);
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

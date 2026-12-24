@@ -1,0 +1,82 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player profile, settings, and unlocked level progression saved per Google account.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "graphicsQuality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "difficulty": { "type": "string", "enum": ["easy", "normal", "nightmare"] },
+        "unlockedLevels": { "type": "array", "description": "Bounded list of unlocked map IDs (max 12)." },
+        "clearedLevels": { "type": "array", "description": "Bounded list of cleared map IDs (max 12)." },
+        "totalEscapes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "graphicsQuality", "difficulty", "unlockedLevels", "clearedLevels", "totalEscapes", "createdAt", "updatedAt"]
+    },
+    "LevelRecord": {
+      "title": "LevelRecord",
+      "description": "Best escape and survival record for a specific map owned by one user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mapId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bestEscapeSec": { "type": "number" },
+        "bestSurvivalSec": { "type": "number" },
+        "cleared": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "mapId", "bestEscapeSec", "bestSurvivalSec", "cleared", "updatedAt"]
+    },
+    "MonsterMeta": {
+      "title": "MonsterMeta",
+      "description": "Shared monster roster metadata managed exclusively by verified administrators. Binary media stays in local IndexedDB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 28 },
+        "archetype": { "type": "string", "enum": ["chaser", "stalker", "flanker"] },
+        "speedMultiplier": { "type": "number" },
+        "soundPitch": { "type": "number" },
+        "accentColor": { "type": "string", "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "enabled": { "type": "boolean" },
+        "isPreset": { "type": "boolean" },
+        "soundNames": { "type": "array", "description": "Bounded list of attached audio clip display names (max 10)." },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "archetype", "speedMultiplier", "soundPitch", "accentColor", "enabled", "isPreset", "soundNames", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted server/console-only marker doc granting admin privileges to a UID.",
+      "type": "object",
+      "properties": {
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player progression and graphics/difficulty settings."
+    },
+    "/users/{userId}/records/{mapId}": {
+      "schema": { "$ref": "#/entities/LevelRecord" },
+      "description": "Best escape and survival records per level for each signed-in player."
+    },
+    "/monsters/{monsterId}": {
+      "schema": { "$ref": "#/entities/MonsterMeta" },
+      "description": "Global monster metadata; readable by all players, writable only by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Server-managed admin role markers (clients may never write)."
+    }
+  }
+}

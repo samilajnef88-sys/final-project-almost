@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Oswald", "Arial Narrow", sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-obsidian: #090a0c;
+  --bg-surface: #12151a;
+  --bg-surface-elevated: #1a1e26;
+  --border-hairline: rgba(232, 230, 225, 0.12);
+  --border-strong: rgba(232, 230, 225, 0.24);
+  --text-bone: #e8e6e1;
+  --text-ash: #9096a0;
+  --accent-crimson: #d92632;
+  --accent-crimson-hover: #f0323f;
+  --accent-amber: #d4a348;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-obsidian);
+  color: var(--text-bone);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle CRT scanlines overlay for VHS horror feel (compositor-friendly, zero blur) */
+.vhs-scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.16) 3px,
+    rgba(0, 0, 0, 0.16) 4px
+  );
+}
+
+/* Horror glitch shake keyframes for jumpscare/Game Over only */
+@keyframes horror-shake {
+  0% { transform: translate(0, 0) scale(1); }
+  12% { transform: translate(-10px, 6px) scale(1.04); }
+  25% { transform: translate(12px, -8px) scale(1.06); }
+  37% { transform: translate(-8px, -10px) scale(1.03); }
+  50% { transform: translate(10px, 8px) scale(1.08); }
+  62% { transform: translate(-12px, 4px) scale(1.05); }
+  75% { transform: translate(8px, -6px) scale(1.07); }
+  87% { transform: translate(-6px, 10px) scale(1.02); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+.animate-horror-shake {
+  animation: horror-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-horror-shake {
+    animation: none;
+  }
+}
+
+/* Clean custom dark scrollbars inside modals */
+.horror-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.horror-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+.horror-scroll::-webkit-scrollbar-thumb {
+  background: rgba(232, 230, 225, 0.22);
+  border-radius: 2px;
+}
+.horror-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 38, 50, 0.7);
+}

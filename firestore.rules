@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Hardened Global Helpers ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'sami.lajnef44@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'graphicsQuality',
+          'difficulty',
+          'unlockedLevels',
+          'clearedLevels',
+          'totalEscapes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'graphicsQuality',
+          'difficulty',
+          'unlockedLevels',
+          'clearedLevels',
+          'totalEscapes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.graphicsQuality in ['low', 'medium', 'high']
+        && data.difficulty in ['easy', 'normal', 'nightmare']
+        && data.unlockedLevels is list
+        && data.unlockedLevels.size() >= 1
+        && data.unlockedLevels.size() <= 12
+        && data.unlockedLevels[0] is string
+        && data.clearedLevels is list
+        && data.clearedLevels.size() <= 12
+        && (data.clearedLevels.size() == 0 || data.clearedLevels[0] is string)
+        && data.totalEscapes is int
+        && data.totalEscapes >= 0
+        && data.totalEscapes <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLevelRecord(data, userId, mapId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'mapId',
+          'bestEscapeSec',
+          'bestSurvivalSec',
+          'cleared',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'mapId',
+          'bestEscapeSec',
+          'bestSurvivalSec',
+          'cleared',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.mapId is string
+        && data.mapId == mapId
+        && data.mapId.size() >= 1
+        && data.mapId.size() <= 32
+        && data.bestEscapeSec is number
+        && data.bestEscapeSec >= 0
+        && data.bestEscapeSec <= 86400
+        && data.bestSurvivalSec is number
+        && data.bestSurvivalSec >= 0
+        && data.bestSurvivalSec <= 86400
+        && data.cleared is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonsterMeta(data, monsterId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'archetype',
+          'speedMultiplier',
+          'soundPitch',
+          'accentColor',
+          'enabled',
+          'isPreset',
+          'soundNames',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'archetype',
+          'speedMultiplier',
+          'soundPitch',
+          'accentColor',
+          'enabled',
+          'isPreset',
+          'soundNames',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == monsterId
+        && data.id.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 28
+        && data.archetype in ['chaser', 'stalker', 'flanker']
+        && data.speedMultiplier is number
+        && data.speedMultiplier >= 0.5
+        && data.speedMultiplier <= 1.8
+        && data.soundPitch is number
+        && data.soundPitch >= 0.5
+        && data.soundPitch <= 1.8
+        && data.accentColor is string
+        && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.enabled is bool
+        && data.isPreset is bool
+        && data.soundNames is list
+        && data.soundNames.size() <= 10
+        && (data.soundNames.size() == 0 || data.soundNames[0] is string)
+        && data.createdBy is string
+        && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Trusted Admin Role Markers (no client writes) ----
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // ---- Private User Profiles & Progression ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'graphicsQuality',
+            'difficulty',
+            'unlockedLevels',
+            'clearedLevels',
+            'totalEscapes',
+            'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Subcollection: Best records per level (Master Gate checks parent profile ownership)
+      match /records/{mapId} {
+        allow get: if isValidId(userId) && isValidId(mapId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(mapId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidLevelRecord(incoming(), userId, mapId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(mapId)
+          && isValidLevelRecord(incoming(), userId, mapId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().mapId == existing().mapId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bestEscapeSec',
+              'bestSurvivalSec',
+              'cleared',
+              'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(mapId) && isAdmin();
+      }
+    }
+
+    // ---- Shared Monster Roster Metadata (Admin-Only Writes) ----
+    match /monsters/{monsterId} {
+      allow get: if isValidId(monsterId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(monsterId)
+        && isValidMonsterMeta(incoming(), monsterId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(monsterId)
+        && isValidMonsterMeta(incoming(), monsterId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'archetype',
+          'speedMultiplier',
+          'soundPitch',
+          'accentColor',
+          'enabled',
+          'isPreset',
+          'soundNames',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(monsterId);
+    }
+  }
+}

@@ -1,0 +1,512 @@
+{
+  "players": {
+    "usr-my0ijmpe-b1x6o7": {
+      "playerId": "usr-my0ijmpe-b1x6o7",
+      "name": "Survivor23",
+      "friendCode": "SURV-3297",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0ildvt-1xipss": {
+      "playerId": "usr-my0ildvt-1xipss",
+      "name": "Survivor35",
+      "friendCode": "SURV-7195",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "halo"
+      }
+    },
+    "usr-my0jrco3-7ytwm2": {
+      "playerId": "usr-my0jrco3-7ytwm2",
+      "name": "Survivor98",
+      "friendCode": "SURV-1970",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0jrtdr-2ufqzm": {
+      "playerId": "usr-my0jrtdr-2ufqzm",
+      "name": "Survivor55",
+      "friendCode": "SURV-1077",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0k5ut8-84qb6x": {
+      "playerId": "usr-my0k5ut8-84qb6x",
+      "name": "Survivor64",
+      "friendCode": "SURV-3856",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0k73wu-pkcx9a": {
+      "playerId": "usr-my0k73wu-pkcx9a",
+      "name": "Survivor41",
+      "friendCode": "SURV-3446",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0kmqy0-r0ft6g": {
+      "playerId": "usr-my0kmqy0-r0ft6g",
+      "name": "Survivor47",
+      "friendCode": "SURV-7034",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0kn63s-aq7kmz": {
+      "playerId": "usr-my0kn63s-aq7kmz",
+      "name": "Survivor79",
+      "friendCode": "SURV-2796",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0komni-0myfjp": {
+      "playerId": "usr-my0komni-0myfjp",
+      "name": "Survivor36",
+      "friendCode": "SURV-5059",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0ly42h-4erd77": {
+      "playerId": "usr-my0ly42h-4erd77",
+      "name": "Survivor46",
+      "friendCode": "SURV-6513",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0ly3ce-lx1xcn": {
+      "playerId": "usr-my0ly3ce-lx1xcn",
+      "name": "Survivor80",
+      "friendCode": "SURV-8814",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0ly3pb-q1woqw": {
+      "playerId": "usr-my0ly3pb-q1woqw",
+      "name": "Survivor17",
+      "friendCode": "SURV-2474",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0m5mcw-i7gkih": {
+      "playerId": "usr-my0m5mcw-i7gkih",
+      "name": "Survivor11",
+      "friendCode": "SURV-5532",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0m86a7-miaszu": {
+      "playerId": "usr-my0m86a7-miaszu",
+      "name": "Survivor21",
+      "friendCode": "SURV-5485",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0m9qhz-83tama": {
+      "playerId": "usr-my0m9qhz-83tama",
+      "name": "Survivor23",
+      "friendCode": "SURV-8845",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0mycse-tzj6xp": {
+      "playerId": "usr-my0mycse-tzj6xp",
+      "name": "Survivor75",
+      "friendCode": "SURV-4949",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0mzy1r-0n9lem": {
+      "playerId": "usr-my0mzy1r-0n9lem",
+      "name": "Survivor81",
+      "friendCode": "SURV-8688",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0pirae-etbki1": {
+      "playerId": "usr-my0pirae-etbki1",
+      "name": "Survivor53",
+      "friendCode": "SURV-2586",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0q60gb-e8wvxf": {
+      "playerId": "usr-my0q60gb-e8wvxf",
+      "name": "Survivor53",
+      "friendCode": "SURV-9137",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0q7m7g-lwzpeu": {
+      "playerId": "usr-my0q7m7g-lwzpeu",
+      "name": "Survivor60",
+      "friendCode": "SURV-2919",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1kest2-a4zeyr": {
+      "playerId": "usr-my1kest2-a4zeyr",
+      "name": "Survivor73",
+      "friendCode": "SURV-2060",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1kepbx-nw1i1g": {
+      "playerId": "usr-my1kepbx-nw1i1g",
+      "name": "Survivor84",
+      "friendCode": "SURV-5562",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1keq2k-te18u3": {
+      "playerId": "usr-my1keq2k-te18u3",
+      "name": "Survivor21",
+      "friendCode": "SURV-2175",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1kk8t2-az9iv0": {
+      "playerId": "usr-my1kk8t2-az9iv0",
+      "name": "Survivor33",
+      "friendCode": "SURV-9235",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1kmlzt-19h4u2": {
+      "playerId": "usr-my1kmlzt-19h4u2",
+      "name": "Survivor81",
+      "friendCode": "SURV-4590",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1ll1gz-3g99on": {
+      "playerId": "usr-my1ll1gz-3g99on",
+      "name": "Survivor21",
+      "friendCode": "SURV-9600",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lnury-4q84fx": {
+      "playerId": "usr-my1lnury-4q84fx",
+      "name": "Survivor91",
+      "friendCode": "SURV-5027",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lqs01-us23o8": {
+      "playerId": "usr-my1lqs01-us23o8",
+      "name": "Survivor16",
+      "friendCode": "SURV-4055",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lrzjv-vjw65k": {
+      "playerId": "usr-my1lrzjv-vjw65k",
+      "name": "Survivor38",
+      "friendCode": "SURV-9202",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lt9dp-06wwg4": {
+      "playerId": "usr-my1lt9dp-06wwg4",
+      "name": "Survivor44",
+      "friendCode": "SURV-1420",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lv2ss-uc9qaw": {
+      "playerId": "usr-my1lv2ss-uc9qaw",
+      "name": "Survivor14",
+      "friendCode": "SURV-3783",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lws56-2votb4": {
+      "playerId": "usr-my1lws56-2votb4",
+      "name": "Survivor52",
+      "friendCode": "SURV-2601",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1lzdet-o62uly": {
+      "playerId": "usr-my1lzdet-o62uly",
+      "name": "Survivor51",
+      "friendCode": "SURV-9063",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1m13ac-g56yb8": {
+      "playerId": "usr-my1m13ac-g56yb8",
+      "name": "Survivor88",
+      "friendCode": "SURV-1434",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1m9dqx-fhqv5v": {
+      "playerId": "usr-my1m9dqx-fhqv5v",
+      "name": "Survivor31",
+      "friendCode": "SURV-3350",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mb371-2ma06a": {
+      "playerId": "usr-my1mb371-2ma06a",
+      "name": "Survivor89",
+      "friendCode": "SURV-6849",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mfq5f-u6pn4d": {
+      "playerId": "usr-my1mfq5f-u6pn4d",
+      "name": "Survivor96",
+      "friendCode": "SURV-3061",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mj3pg-86b7ut": {
+      "playerId": "usr-my1mj3pg-86b7ut",
+      "name": "Survivor77",
+      "friendCode": "SURV-4654",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mr03y-i3rit8": {
+      "playerId": "usr-my1mr03y-i3rit8",
+      "name": "Survivor27",
+      "friendCode": "SURV-7618",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mrb9k-86b3a8": {
+      "playerId": "usr-my1mrb9k-86b3a8",
+      "name": "Survivor66",
+      "friendCode": "SURV-1081",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mtm70-q299l4": {
+      "playerId": "usr-my1mtm70-q299l4",
+      "name": "Survivor80",
+      "friendCode": "SURV-1955",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1mxac9-k57vew": {
+      "playerId": "usr-my1mxac9-k57vew",
+      "name": "Survivor12",
+      "friendCode": "SURV-7805",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1oag4l-bmzxas": {
+      "playerId": "usr-my1oag4l-bmzxas",
+      "name": "Survivor39",
+      "friendCode": "SURV-7423",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1obyal-rb0amn": {
+      "playerId": "usr-my1obyal-rb0amn",
+      "name": "Survivor82",
+      "friendCode": "SURV-4906",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1odz7b-rjtm8v": {
+      "playerId": "usr-my1odz7b-rjtm8v",
+      "name": "Survivor82",
+      "friendCode": "SURV-1641",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my1oi5gd-h0ig6y": {
+      "playerId": "usr-my1oi5gd-h0ig6y",
+      "name": "Survivor84",
+      "friendCode": "SURV-3087",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    }
+  },
+  "friendships": [],
+  "requests": []
+}

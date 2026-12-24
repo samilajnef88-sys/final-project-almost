@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix FRIENDS.EXE",
+  "description": "3D custom meme horror chase game where uploaded photos become terrifying AI-driven enemies across five atmospheric maps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
