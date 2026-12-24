@@ -84,6 +84,7 @@ export interface PuzzleTerminalVisual {
 
 export interface BuiltMapScene {
   group: THREE.Group;
+  staticRayMeshes: THREE.Object3D[];
   flickerLights: FlickerLightEntry[];
   sconceBulbs: Array<{ mat: THREE.MeshStandardMaterial; baseColor: number; baseEmissive: number }>;
   dustPoints: THREE.Points;
@@ -93,6 +94,78 @@ export interface BuiltMapScene {
   bonusTape: BonusTapeVisual | null;
   escapeDoor: EscapeDoorVisual;
   dispose: () => void;
+}
+
+/**
+ * Deduplicates inline geometries and materials produced inside buildCompositeProp,
+ * tracks all unique resources for disposal, and strips unused shadow flags.
+ */
+function dedupePropResources(
+  prop: THREE.Group,
+  geoCache: Map<string, THREE.BufferGeometry>,
+  matCache: Map<string, THREE.Material>,
+  ownedMats: Set<THREE.Material>,
+  geometries: THREE.BufferGeometry[],
+  extraMaterials: THREE.Material[],
+): void {
+  prop.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+    obj.matrixAutoUpdate = false;
+    obj.updateMatrix();
+
+    const g = obj.geometry;
+    const params = (g as unknown as { parameters?: Record<string, unknown> }).parameters;
+    if (params) {
+      const gKey = `${g.type}:${JSON.stringify(params)}`;
+      const cached = geoCache.get(gKey);
+      if (cached) {
+        if (cached !== g) g.dispose();
+        obj.geometry = cached;
+      } else {
+        geoCache.set(gKey, g);
+        geometries.push(g);
+      }
+    }
+
+    const m = obj.material;
+    if (!Array.isArray(m) && !ownedMats.has(m)) {
+      let mKey: string | null = null;
+      if (m instanceof THREE.MeshStandardMaterial && !m.map && !m.bumpMap && !m.roughnessMap) {
+        mKey = `std:${m.color.getHexString()}:${m.emissive.getHexString()}:${m.emissiveIntensity.toFixed(2)}:${m.roughness.toFixed(2)}:${m.metalness.toFixed(2)}:${m.transparent ? 1 : 0}:${m.opacity.toFixed(2)}`;
+      } else if (m instanceof THREE.MeshBasicMaterial && !m.map) {
+        mKey = `bas:${m.color.getHexString()}:${m.transparent ? 1 : 0}:${m.opacity.toFixed(2)}`;
+      }
+      if (mKey) {
+        const cachedMat = matCache.get(mKey);
+        if (cachedMat) {
+          if (cachedMat !== m) m.dispose();
+          obj.material = cachedMat;
+        } else {
+          matCache.set(mKey, m);
+          extraMaterials.push(m);
+        }
+      }
+    }
+  });
+}
+
+function buildInstanced(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  matrices: THREE.Matrix4[],
+): THREE.InstancedMesh | null {
+  if (matrices.length === 0) return null;
+  const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+  for (let i = 0; i < matrices.length; i++) {
+    inst.setMatrixAt(i, matrices[i]);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  inst.computeBoundingSphere();
+  inst.matrixAutoUpdate = false;
+  inst.updateMatrix();
+  return inst;
 }
 
 function buildCompositeProp(
@@ -758,6 +831,7 @@ export function buildMapScene(
   includeObjectives = true,
 ): BuiltMapScene {
   const group = new THREE.Group();
+  const staticRayMeshes: THREE.Object3D[] = [];
   const geometries: THREE.BufferGeometry[] = [];
   const flickerLights: FlickerLightEntry[] = [];
   const extraMaterials: THREE.Material[] = [];
@@ -781,15 +855,20 @@ export function buildMapScene(
   const floorMesh = new THREE.Mesh(floorGeo, mats.floor);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.position.y = 0;
-  floorMesh.receiveShadow = true;
+  floorMesh.matrixAutoUpdate = false;
+  floorMesh.updateMatrix();
   group.add(floorMesh);
+  staticRayMeshes.push(floorMesh);
 
   const ceilGeo = new THREE.PlaneGeometry(worldW, worldH);
   geometries.push(ceilGeo);
   const ceilMesh = new THREE.Mesh(ceilGeo, mats.ceiling);
   ceilMesh.rotation.x = Math.PI / 2;
   ceilMesh.position.y = ch;
+  ceilMesh.matrixAutoUpdate = false;
+  ceilMesh.updateMatrix();
   group.add(ceilMesh);
+  staticRayMeshes.push(ceilMesh);
 
   const wallCoords: Array<{ x: number; z: number }> = [];
   for (let row = 0; row < grid.height; row++) {
@@ -807,14 +886,14 @@ export function buildMapScene(
   geometries.push(wallGeo, baseGeo, crownGeo);
 
   const wallInst = new THREE.InstancedMesh(wallGeo, mats.wall, wallCoords.length);
-  wallInst.castShadow = !isSoftwareGl && graphicsQuality !== 'low';
-  wallInst.receiveShadow = true;
   const baseInst = new THREE.InstancedMesh(baseGeo, mats.trim, wallCoords.length);
   const crownInst = new THREE.InstancedMesh(crownGeo, mats.trim, wallCoords.length);
 
   for (let i = 0; i < wallCoords.length; i++) {
     const wc = wallCoords[i];
     dummy.position.set(wc.x, ch / 2, wc.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     wallInst.setMatrixAt(i, dummy.matrix);
 
@@ -832,15 +911,45 @@ export function buildMapScene(
   wallInst.computeBoundingSphere();
   baseInst.computeBoundingSphere();
   crownInst.computeBoundingSphere();
+  wallInst.matrixAutoUpdate = false;
+  wallInst.updateMatrix();
+  baseInst.matrixAutoUpdate = false;
+  baseInst.updateMatrix();
+  crownInst.matrixAutoUpdate = false;
+  crownInst.updateMatrix();
   group.add(wallInst, baseInst, crownInst);
+  staticRayMeshes.push(wallInst);
+
+  // Deduplicate & track geometries/materials across repeated composite props
+  const propGeoCache = new Map<string, THREE.BufferGeometry>();
+  const propMatCache = new Map<string, THREE.Material>();
+  const sharedBaseMats = new Set<THREE.Material>([
+    mats.floor,
+    mats.wall,
+    mats.ceiling,
+    mats.trim,
+    mats.propPrimary,
+    mats.propSecondary,
+    mats.metal,
+    mats.hazard,
+    mats.emissiveTube,
+    mats.contactShadow,
+  ]);
+  const initialMatCount = mats.disposables.length;
 
   for (let i = 0; i < grid.propTiles.length; i++) {
     const pt = grid.propTiles[i];
     const { x, z } = tileToWorld(grid, pt.col, pt.row);
     const prop = buildCompositeProp(grid.meta.id, mats, ts, i + 17);
     prop.position.set(x, 0, z);
+    prop.matrixAutoUpdate = false;
+    prop.updateMatrix();
+    dedupePropResources(prop, propGeoCache, propMatCache, sharedBaseMats, geometries, extraMaterials);
     group.add(prop);
+    staticRayMeshes.push(prop);
   }
+  // Keep mats.disposables clean of already-deduped/disposed prop materials
+  mats.disposables.length = initialMatCount;
 
   // ---- Decorate Walls & Floors: Museum Paintings, Vintage Rugs & Brass Wall Sconces ----
   const artLib = createPaintingLibrary();
@@ -944,6 +1053,16 @@ export function buildMapScene(
     return Math.PI;
   };
 
+  const paintFrameMatrices: THREE.Matrix4[] = [];
+  const paintMatteMatrices: THREE.Matrix4[] = [];
+  const sconcePlateMatrices: THREE.Matrix4[] = [];
+  const sconceArmMatrices: THREE.Matrix4[] = [];
+  const sconceBulbMatrices: THREE.Matrix4[] = [];
+  const _tmpMat4 = new THREE.Matrix4();
+  const _tmpParentMat = new THREE.Matrix4();
+  const _tmpChild = new THREE.Object3D();
+  const _tmpParent = new THREE.Object3D();
+
   for (const c of wallCandidates) {
     const wc = tileToWorld(grid, c.wCol, c.wRow);
     const fx = wc.x + c.dx * (ts / 2 + 0.036);
@@ -977,22 +1096,27 @@ export function buildMapScene(
       }
       const paintMat = artLib.materials.get(paintId);
       if (paintMat) {
-        const pg = new THREE.Group();
-        pg.position.set(fx, Math.min(1.88, ch * 0.52), fz);
-        pg.rotation.y = rotY;
+        _tmpParent.position.set(fx, Math.min(1.88, ch * 0.52), fz);
+        _tmpParent.rotation.set(0, rotY, 0);
+        _tmpParent.scale.set(1, 1, 1);
+        _tmpParent.updateMatrix();
+        _tmpParentMat.copy(_tmpParent.matrix);
 
-        const frame = new THREE.Mesh(paintFrameGeo, frameMat);
-        pg.add(frame);
+        paintFrameMatrices.push(_tmpParentMat.clone());
 
-        const matte = new THREE.Mesh(paintMatteGeo, artLib.matteBoard);
-        matte.position.z = 0.038;
-        pg.add(matte);
+        _tmpChild.position.set(0, 0, 0.038);
+        _tmpChild.rotation.set(0, 0, 0);
+        _tmpChild.scale.set(1, 1, 1);
+        _tmpChild.updateMatrix();
+        paintMatteMatrices.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
 
         const canvasMesh = new THREE.Mesh(paintCanvasGeo, paintMat);
-        canvasMesh.position.z = 0.044;
-        pg.add(canvasMesh);
+        canvasMesh.position.set(0, 0, 0.044);
+        canvasMesh.applyMatrix4(_tmpParentMat);
+        canvasMesh.matrixAutoUpdate = false;
+        canvasMesh.updateMatrix();
+        group.add(canvasMesh);
 
-        group.add(pg);
         placedPaintings.push({ col: c.wCol, row: c.wRow, paintId });
         continue;
       }
@@ -1003,22 +1127,36 @@ export function buildMapScene(
       placedSconces.some((s) => Math.hypot(s.col - c.wCol, s.row - c.wRow) < 3.5) ||
       placedPaintings.some((p) => p.col === c.wCol && p.row === c.wRow);
     if (placedSconces.length < maxSconces && !tooCloseSconce) {
-      const sg = new THREE.Group();
-      sg.position.set(wc.x + c.dx * (ts / 2 + 0.025), Math.min(2.02, ch * 0.56), wc.z + c.dz * (ts / 2 + 0.025));
-      sg.rotation.y = rotY;
+      _tmpParent.position.set(wc.x + c.dx * (ts / 2 + 0.025), Math.min(2.02, ch * 0.56), wc.z + c.dz * (ts / 2 + 0.025));
+      _tmpParent.rotation.set(0, rotY, 0);
+      _tmpParent.scale.set(1, 1, 1);
+      _tmpParent.updateMatrix();
+      _tmpParentMat.copy(_tmpParent.matrix);
 
-      const plate = new THREE.Mesh(sconcePlateGeo, artLib.sconceBrass);
-      sg.add(plate);
-      const arm = new THREE.Mesh(sconceArmGeo, artLib.sconceBrass);
-      arm.position.set(0, -0.02, 0.11);
-      sg.add(arm);
-      const bulb = new THREE.Mesh(sconceShadeGeo, artLib.sconceBulb);
-      bulb.position.set(0, 0.09, 0.19);
-      sg.add(bulb);
+      sconcePlateMatrices.push(_tmpParentMat.clone());
 
-      group.add(sg);
+      _tmpChild.position.set(0, -0.02, 0.11);
+      _tmpChild.rotation.set(0, 0, 0);
+      _tmpChild.scale.set(1, 1, 1);
+      _tmpChild.updateMatrix();
+      sconceArmMatrices.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
+      _tmpChild.position.set(0, 0.09, 0.19);
+      _tmpChild.updateMatrix();
+      sconceBulbMatrices.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
       placedSconces.push({ col: c.wCol, row: c.wRow });
     }
+  }
+
+  for (const inst of [
+    buildInstanced(paintFrameGeo, frameMat, paintFrameMatrices),
+    buildInstanced(paintMatteGeo, artLib.matteBoard, paintMatteMatrices),
+    buildInstanced(sconcePlateGeo, artLib.sconceBrass, sconcePlateMatrices),
+    buildInstanced(sconceArmGeo, artLib.sconceBrass, sconceArmMatrices),
+    buildInstanced(sconceShadeGeo, artLib.sconceBulb, sconceBulbMatrices),
+  ]) {
+    if (inst) group.add(inst);
   }
 
   // Vintage woven runner rugs on indoor floors (y = 0.016 avoids z-fighting with floor & contact shadows)
@@ -1031,14 +1169,16 @@ export function buildMapScene(
   if (wantRugs) {
     const rugSet = new Set<string>();
     const placedRugs: Array<{ col: number; row: number }> = [];
-    const maxRugs = 14;
+    const rugMatsA: THREE.Matrix4[] = [];
+    const rugMatsB: THREE.Matrix4[] = [];
+    const maxRugs = graphicsQuality === 'low' ? 8 : 14;
     // Place one rug right beneath spawn foyer
     const spw = tileToWorld(grid, grid.spawnTile.col, grid.spawnTile.row);
-    const spawnRug = new THREE.Mesh(rugGeo, artLib.rugMaterials[0]);
-    spawnRug.rotation.x = -Math.PI / 2;
-    spawnRug.position.set(spw.x, 0.016, spw.z);
-    spawnRug.receiveShadow = true;
-    group.add(spawnRug);
+    _tmpChild.position.set(spw.x, 0.016, spw.z);
+    _tmpChild.rotation.set(-Math.PI / 2, 0, 0);
+    _tmpChild.scale.set(1, 1, 1);
+    _tmpChild.updateMatrix();
+    rugMatsA.push(_tmpChild.matrix.clone());
     placedRugs.push({ col: grid.spawnTile.col, row: grid.spawnTile.row });
     rugSet.add(`${grid.spawnTile.col},${grid.spawnTile.row}`);
 
@@ -1049,25 +1189,29 @@ export function buildMapScene(
         if (blockedTileSet.has(key) || rugSet.has(key)) continue;
         if (placedRugs.some((r) => Math.hypot(r.col - col, r.row - row) < 4.5)) continue;
         const rw = tileToWorld(grid, col, row);
-        const rug = new THREE.Mesh(rugGeo, artLib.rugMaterials[placedRugs.length % 2]);
-        rug.rotation.x = -Math.PI / 2;
-        if (placedRugs.length % 2 === 1) rug.rotation.z = Math.PI / 2;
-        rug.position.set(rw.x, 0.016, rw.z);
-        rug.receiveShadow = true;
-        group.add(rug);
+        _tmpChild.position.set(rw.x, 0.016, rw.z);
+        _tmpChild.rotation.set(-Math.PI / 2, 0, placedRugs.length % 2 === 1 ? Math.PI / 2 : 0);
+        _tmpChild.scale.set(1, 1, 1);
+        _tmpChild.updateMatrix();
+        if (placedRugs.length % 2 === 0) rugMatsA.push(_tmpChild.matrix.clone());
+        else rugMatsB.push(_tmpChild.matrix.clone());
         placedRugs.push({ col, row });
         rugSet.add(key);
       }
     }
+    const rA = buildInstanced(rugGeo, artLib.rugMaterials[0], rugMatsA);
+    const rB = buildInstanced(rugGeo, artLib.rugMaterials[1], rugMatsB);
+    if (rA) group.add(rA);
+    if (rB) group.add(rB);
   }
 
-  // Quality-scaled ceiling light budget
+  // Strictly capped ceiling PointLight budget for low-end PC FPS
   const maxActiveLights =
     graphicsQuality === 'low'
-      ? isSoftwareGl ? 2 : 3
+      ? 2
       : graphicsQuality === 'high'
-        ? isSoftwareGl ? 4 : 8
-        : isSoftwareGl ? 3 : 5;
+        ? isSoftwareGl ? 4 : 6
+        : 3;
 
   // Square LED ceiling panel for Hospital vs fluorescent strips for others
   const housingGeo = grid.meta.id === 'hospital'
@@ -1455,8 +1599,8 @@ export function buildMapScene(
     };
     const density = graphicsQuality === 'low' ? 0.35 : graphicsQuality === 'high' ? 1.0 : 0.68;
 
-    const paperMat = new THREE.MeshStandardMaterial({ color: 0xd9d2be, roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide });
-    const paperTintMat = new THREE.MeshStandardMaterial({ color: 0xc2b89b, roughness: 0.94, metalness: 0.02, side: THREE.DoubleSide });
+    const paperMat = new THREE.MeshStandardMaterial({ color: 0xd9d2be, roughness: 0.92, metalness: 0.02 });
+    const paperTintMat = new THREE.MeshStandardMaterial({ color: 0xc2b89b, roughness: 0.94, metalness: 0.02 });
     const boxMat = new THREE.MeshStandardMaterial({ color: 0x8b6b43, roughness: 0.88, metalness: 0.04 });
     const boxDarkMat = new THREE.MeshStandardMaterial({ color: 0x694e2e, roughness: 0.9, metalness: 0.04 });
     const tapeStripMat = new THREE.MeshStandardMaterial({ color: 0xc7a874, roughness: 0.55, metalness: 0.05 });
@@ -1512,6 +1656,26 @@ export function buildMapScene(
     const maxFloorDecor = Math.floor(grid.width * grid.height * 0.24 * density);
     let placedDecor = 0;
 
+    // Collect transform matrices per decor type so 150-350+ static props collapse into ~16 InstancedMesh draw calls
+    const boxMatsA: THREE.Matrix4[] = [];
+    const boxMatsB: THREE.Matrix4[] = [];
+    const tapeMats: THREE.Matrix4[] = [];
+    const coneBaseMats: THREE.Matrix4[] = [];
+    const coneBodyMats: THREE.Matrix4[] = [];
+    const coneStripeMats: THREE.Matrix4[] = [];
+    const binMats: THREE.Matrix4[] = [];
+    const potMats: THREE.Matrix4[] = [];
+    const frondMats: THREE.Matrix4[] = [];
+    const pipeMats: THREE.Matrix4[] = [];
+    const paperMatsA: THREE.Matrix4[] = [];
+    const paperMatsB: THREE.Matrix4[] = [];
+    const tileMatsA: THREE.Matrix4[] = [];
+    const tileMatsB: THREE.Matrix4[] = [];
+    const puddleMats: THREE.Matrix4[] = [];
+    const ventMats: THREE.Matrix4[] = [];
+    const extCylMats: THREE.Matrix4[] = [];
+    const extNozMats: THREE.Matrix4[] = [];
+
     for (let row = 1; row < grid.height - 1 && placedDecor < maxFloorDecor; row++) {
       for (let col = 1; col < grid.width - 1 && placedDecor < maxFloorDecor; col++) {
         if (isWallCell(grid, col, row)) continue;
@@ -1541,120 +1705,137 @@ export function buildMapScene(
           const kindRoll = Math.floor(decorRand(col * 23 + row * 71 + 41) * 5);
 
           if (kindRoll === 0) {
-            // Varied stacked cardboard storage cartons
-            const cg = new THREE.Group();
-            cg.position.set(px, 0, pz);
-            cg.rotation.y = decorRand(col + row * 13) * Math.PI * 2;
+            _tmpParent.position.set(px, 0, pz);
+            _tmpParent.rotation.set(0, decorRand(col + row * 13) * Math.PI * 2, 0);
+            _tmpParent.scale.set(1, 1, 1);
+            _tmpParent.updateMatrix();
+            _tmpParentMat.copy(_tmpParent.matrix);
+
             const s1 = 0.78 + decorRand(col * 3 + row) * 0.48;
-            const b1 = new THREE.Mesh(cartonGeo, r2 > 0.5 ? boxMat : boxDarkMat);
-            b1.scale.set(s1, 0.8 + r1 * 0.35, 0.85 + r2 * 0.3);
-            b1.position.y = 0.21 * b1.scale.y;
-            cg.add(b1);
-            const band = new THREE.Mesh(tapeBandGeo, tapeStripMat);
-            band.rotation.x = -Math.PI / 2;
-            band.position.y = 0.42 * b1.scale.y + 0.004;
-            band.scale.set(s1, 1, 1);
-            cg.add(band);
+            const sy = 0.8 + r1 * 0.35;
+            const sz = 0.85 + r2 * 0.3;
+            _tmpChild.position.set(0, 0.21 * sy, 0);
+            _tmpChild.rotation.set(0, 0, 0);
+            _tmpChild.scale.set(s1, sy, sz);
+            _tmpChild.updateMatrix();
+            (r2 > 0.5 ? boxMatsA : boxMatsB).push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
+            _tmpChild.position.set(0, 0.42 * sy + 0.004, 0);
+            _tmpChild.rotation.set(-Math.PI / 2, 0, 0);
+            _tmpChild.scale.set(s1, 1, 1);
+            _tmpChild.updateMatrix();
+            tapeMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
             if (r2 > 0.48) {
-              const b2 = new THREE.Mesh(cartonGeo, boxMat);
               const s2 = 0.62 + r1 * 0.22;
-              b2.scale.set(s2, s2, s2);
-              b2.position.set(0.06, 0.42 * b1.scale.y + 0.21 * s2, -0.04);
-              b2.rotation.y = 0.42 + r1 * 0.7;
-              cg.add(b2);
+              _tmpChild.position.set(0.06, 0.42 * sy + 0.21 * s2, -0.04);
+              _tmpChild.rotation.set(0, 0.42 + r1 * 0.7, 0);
+              _tmpChild.scale.set(s2, s2, s2);
+              _tmpChild.updateMatrix();
+              boxMatsA.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
             }
-            group.add(cg);
             placedDecor++;
           } else if (kindRoll === 1) {
-            // Safety traffic cone with reflective stripe
-            const cone = new THREE.Group();
-            cone.position.set(px, 0, pz);
-            cone.rotation.y = r2 * Math.PI;
-            const cb = new THREE.Mesh(coneBaseGeo, binMat);
-            cb.position.y = 0.02;
-            const body = new THREE.Mesh(coneBodyGeo, coneMat);
-            body.position.y = 0.28;
-            const stripe = new THREE.Mesh(coneStripeGeo, coneStripeMat);
-            stripe.position.y = 0.33;
-            cone.add(cb, body, stripe);
-            group.add(cone);
+            _tmpParent.position.set(px, 0, pz);
+            _tmpParent.rotation.set(0, r2 * Math.PI, 0);
+            _tmpParent.scale.set(1, 1, 1);
+            _tmpParent.updateMatrix();
+            _tmpParentMat.copy(_tmpParent.matrix);
+
+            _tmpChild.position.set(0, 0.02, 0);
+            _tmpChild.rotation.set(0, 0, 0);
+            _tmpChild.scale.set(1, 1, 1);
+            _tmpChild.updateMatrix();
+            coneBaseMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
+            _tmpChild.position.set(0, 0.28, 0);
+            _tmpChild.updateMatrix();
+            coneBodyMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
+            _tmpChild.position.set(0, 0.33, 0);
+            _tmpChild.updateMatrix();
+            coneStripeMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
             placedDecor++;
           } else if (kindRoll === 2) {
-            // Industrial trash bin / wastebasket
-            const bin = new THREE.Mesh(binGeo, binMat);
-            bin.position.set(px, 0.24, pz);
-            bin.scale.set(0.9 + r2 * 0.25, 0.85 + r1 * 0.3, 0.9 + r2 * 0.25);
-            group.add(bin);
+            _tmpChild.position.set(px, 0.24, pz);
+            _tmpChild.rotation.set(0, 0, 0);
+            _tmpChild.scale.set(0.9 + r2 * 0.25, 0.85 + r1 * 0.3, 0.9 + r2 * 0.25);
+            _tmpChild.updateMatrix();
+            binMats.push(_tmpChild.matrix.clone());
             placedDecor++;
           } else if (kindRoll === 3) {
-            // Neglected potted plant / dead office fern
-            const plant = new THREE.Group();
-            plant.position.set(px, 0, pz);
-            const pot = new THREE.Mesh(potGeo, plantPotMat);
-            pot.position.y = 0.18;
-            plant.add(pot);
+            _tmpParent.position.set(px, 0, pz);
+            _tmpParent.rotation.set(0, 0, 0);
+            _tmpParent.scale.set(1, 1, 1);
+            _tmpParent.updateMatrix();
+            _tmpParentMat.copy(_tmpParent.matrix);
+
+            _tmpChild.position.set(0, 0.18, 0);
+            _tmpChild.rotation.set(0, 0, 0);
+            _tmpChild.scale.set(1, 1, 1);
+            _tmpChild.updateMatrix();
+            potMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
+
             const frondCount = 5 + (col % 3);
             for (let f = 0; f < frondCount; f++) {
               const a = (f / frondCount) * Math.PI * 2 + r1 * 2;
-              const frond = new THREE.Mesh(frondGeo, plantLeafMat);
-              frond.position.set(Math.cos(a) * 0.11, 0.48, Math.sin(a) * 0.11);
-              frond.rotation.z = Math.cos(a) * -0.58;
-              frond.rotation.x = Math.sin(a) * 0.58;
-              plant.add(frond);
+              _tmpChild.position.set(Math.cos(a) * 0.11, 0.48, Math.sin(a) * 0.11);
+              _tmpChild.rotation.set(Math.sin(a) * 0.58, 0, Math.cos(a) * -0.58);
+              _tmpChild.scale.set(1, 1, 1);
+              _tmpChild.updateMatrix();
+              frondMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
             }
-            group.add(plant);
             placedDecor++;
-          } else if (adjWalls.length > 0 && wallSide.dx !== 0 || wallSide.dz !== 0) {
-            // Wall-hugging vertical metal utility pipe
-            const pipe = new THREE.Mesh(pipeGeo, pipeMat);
-            pipe.position.set(
+          } else if ((adjWalls.length > 0 && wallSide.dx !== 0) || wallSide.dz !== 0) {
+            _tmpChild.position.set(
               x + wallSide.dx * (ts / 2 - 0.14) + (wallSide.dz !== 0 ? lateral : 0),
               ch / 2,
               z + wallSide.dz * (ts / 2 - 0.14) + (wallSide.dx !== 0 ? lateral : 0),
             );
-            group.add(pipe);
+            _tmpChild.rotation.set(0, 0, 0);
+            _tmpChild.scale.set(1, 1, 1);
+            _tmpChild.updateMatrix();
+            pipeMats.push(_tmpChild.matrix.clone());
             placedDecor++;
           }
         } else if (r1 < 0.85) {
-          // Flat floor storytelling details: loose papers, fallen ceiling tiles, or subtle wet puddles
           if (r2 < 0.52) {
             const count = graphicsQuality === 'high' ? 3 : 2;
             for (let p = 0; p < count; p++) {
-              const sheet = new THREE.Mesh(paperGeo, p % 2 === 0 ? paperMat : paperTintMat);
-              sheet.rotation.x = -Math.PI / 2;
-              sheet.rotation.z = decorRand(col * 7 + row * 19 + p * 31) * Math.PI * 2;
-              sheet.position.set(
+              _tmpChild.position.set(
                 x + (decorRand(col + p * 23) - 0.5) * 1.4,
                 0.012 + p * 0.002,
                 z + (decorRand(row + p * 37) - 0.5) * 1.4,
               );
-              group.add(sheet);
+              _tmpChild.rotation.set(-Math.PI / 2, 0, decorRand(col * 7 + row * 19 + p * 31) * Math.PI * 2);
+              _tmpChild.scale.set(1, 1, 1);
+              _tmpChild.updateMatrix();
+              (p % 2 === 0 ? paperMatsA : paperMatsB).push(_tmpChild.matrix.clone());
             }
             placedDecor++;
           } else if (r2 < 0.78) {
-            // Fallen acoustic ceiling tile debris
-            const tile = new THREE.Mesh(tileDebrisGeo, r1 > 0.4 ? paperTintMat : mats.ceiling);
-            tile.position.set(x + (r1 - 0.5) * 0.9, 0.018, z + (r2 - 0.5) * 0.9);
-            tile.rotation.y = r1 * Math.PI;
-            group.add(tile);
+            _tmpChild.position.set(x + (r1 - 0.5) * 0.9, 0.018, z + (r2 - 0.5) * 0.9);
+            _tmpChild.rotation.set(0, r1 * Math.PI, 0);
+            _tmpChild.scale.set(1, 1, 1);
+            _tmpChild.updateMatrix();
+            (r1 > 0.4 ? tileMatsA : tileMatsB).push(_tmpChild.matrix.clone());
             placedDecor++;
           } else {
-            // Damp reflective puddle
-            const puddle = new THREE.Mesh(puddleGeo, puddleMat);
-            puddle.rotation.x = -Math.PI / 2;
-            puddle.scale.set(0.7 + r1 * 0.95, 0.55 + r2 * 0.75, 1);
-            puddle.position.set(x + (r2 - 0.5) * 0.8, 0.011, z + (r1 - 0.5) * 0.8);
-            group.add(puddle);
+            _tmpChild.position.set(x + (r2 - 0.5) * 0.8, 0.011, z + (r1 - 0.5) * 0.8);
+            _tmpChild.rotation.set(-Math.PI / 2, 0, 0);
+            _tmpChild.scale.set(0.7 + r1 * 0.95, 0.55 + r2 * 0.75, 1);
+            _tmpChild.updateMatrix();
+            puddleMats.push(_tmpChild.matrix.clone());
             placedDecor++;
           }
         }
 
-        // Occasional ceiling air vent
         if (graphicsQuality !== 'low' && (col * 5 + row * 7) % 13 === 0) {
-          const vent = new THREE.Mesh(ventGeo, ventMat);
-          vent.position.set(x, ch - 0.02, z);
-          vent.rotation.y = (col + row) % 2 === 0 ? 0 : Math.PI / 2;
-          group.add(vent);
+          _tmpChild.position.set(x, ch - 0.02, z);
+          _tmpChild.rotation.set(0, (col + row) % 2 === 0 ? 0 : Math.PI / 2, 0);
+          _tmpChild.scale.set(1, 1, 1);
+          _tmpChild.updateMatrix();
+          ventMats.push(_tmpChild.matrix.clone());
         }
       }
     }
@@ -1667,15 +1848,43 @@ export function buildMapScene(
       if (placedPaintings.some((p) => p.col === c.wCol && p.row === c.wRow)) continue;
       if (placedSconces.some((s) => s.col === c.wCol && s.row === c.wRow)) continue;
       const wc = tileToWorld(grid, c.wCol, c.wRow);
-      const ex = new THREE.Group();
-      ex.position.set(wc.x + c.dx * (ts / 2 + 0.11), 1.08, wc.z + c.dz * (ts / 2 + 0.11));
-      ex.rotation.y = faceRotY(c.dx, c.dz);
-      const cyl = new THREE.Mesh(extCylGeo, extRedMat);
-      const noz = new THREE.Mesh(extNozzleGeo, binMat);
-      noz.position.set(0, 0.27, 0.03);
-      ex.add(cyl, noz);
-      group.add(ex);
+      _tmpParent.position.set(wc.x + c.dx * (ts / 2 + 0.11), 1.08, wc.z + c.dz * (ts / 2 + 0.11));
+      _tmpParent.rotation.set(0, faceRotY(c.dx, c.dz), 0);
+      _tmpParent.scale.set(1, 1, 1);
+      _tmpParent.updateMatrix();
+      _tmpParentMat.copy(_tmpParent.matrix);
+
+      extCylMats.push(_tmpParentMat.clone());
+
+      _tmpChild.position.set(0, 0.27, 0.03);
+      _tmpChild.rotation.set(0, 0, 0);
+      _tmpChild.scale.set(1, 1, 1);
+      _tmpChild.updateMatrix();
+      extNozMats.push(_tmpMat4.multiplyMatrices(_tmpParentMat, _tmpChild.matrix).clone());
       placedExt++;
+    }
+
+    for (const inst of [
+      buildInstanced(cartonGeo, boxMat, boxMatsA),
+      buildInstanced(cartonGeo, boxDarkMat, boxMatsB),
+      buildInstanced(tapeBandGeo, tapeStripMat, tapeMats),
+      buildInstanced(coneBaseGeo, binMat, coneBaseMats),
+      buildInstanced(coneBodyGeo, coneMat, coneBodyMats),
+      buildInstanced(coneStripeGeo, coneStripeMat, coneStripeMats),
+      buildInstanced(binGeo, binMat, binMats),
+      buildInstanced(potGeo, plantPotMat, potMats),
+      buildInstanced(frondGeo, plantLeafMat, frondMats),
+      buildInstanced(pipeGeo, pipeMat, pipeMats),
+      buildInstanced(paperGeo, paperMat, paperMatsA),
+      buildInstanced(paperGeo, paperTintMat, paperMatsB),
+      buildInstanced(tileDebrisGeo, paperTintMat, tileMatsA),
+      buildInstanced(tileDebrisGeo, mats.ceiling, tileMatsB),
+      buildInstanced(puddleGeo, puddleMat, puddleMats),
+      buildInstanced(ventGeo, ventMat, ventMats),
+      buildInstanced(extCylGeo, extRedMat, extCylMats),
+      buildInstanced(extNozzleGeo, binMat, extNozMats),
+    ]) {
+      if (inst) group.add(inst);
     }
   }
 
@@ -1959,7 +2168,7 @@ export function buildMapScene(
       pg.add(floorRing);
 
       let pLight: THREE.PointLight | null = null;
-      if (!isSoftwareGl && graphicsQuality !== 'low') {
+      if (!isSoftwareGl && (graphicsQuality === 'high' || (graphicsQuality === 'medium' && i === 0))) {
         pLight = new THREE.PointLight(0xfb923c, 12, 12, 1.7);
         pLight.position.set(0, 1.85, 0.35);
         pg.add(pLight);
@@ -2063,7 +2272,7 @@ export function buildMapScene(
 
   // ---- Build Realistic Wall-Mounted Escape Door (matches reference Level_0 wooden flush door!) ----
   const doorTileWorld = tileToWorld(grid, grid.doorTile.col, grid.doorTile.row);
-  const maxAniso = 8;
+  const maxAniso = graphicsQuality === 'low' ? 1 : graphicsQuality === 'high' ? 8 : 4;
   // Stick dead-flush against the south inner face of the north outer wall (row = 0)
   const wallFaceZ = doorTileWorld.z - ts / 2 + 0.02;
   const doorW = 1.24;
@@ -2220,8 +2429,6 @@ export function buildMapScene(
 
   const doorLeaf = new THREE.Mesh(doorLeafGeo, doorPanelMat);
   doorLeaf.position.set(doorW / 2, doorH / 2, 0);
-  doorLeaf.castShadow = !isSoftwareGl && graphicsQuality !== 'low';
-  doorLeaf.receiveShadow = true;
   hingePivot.add(doorLeaf);
 
   // 3 dark metal butt hinges on left edge matching reference image
@@ -2275,7 +2482,7 @@ export function buildMapScene(
   };
 
   // Quality-scaled ambient floating dust motes
-  const dustCount = graphicsQuality === 'low' ? 75 : graphicsQuality === 'high' ? 380 : 200;
+  const dustCount = graphicsQuality === 'low' ? 40 : graphicsQuality === 'high' ? 260 : 120;
   const dustPositions = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPositions[i * 3] = (Math.random() - 0.5) * worldW * 0.85;
@@ -2300,6 +2507,7 @@ export function buildMapScene(
 
   return {
     group,
+    staticRayMeshes,
     flickerLights,
     sconceBulbs,
     dustPoints,

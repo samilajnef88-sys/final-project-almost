@@ -11,9 +11,9 @@ interface SettingsModalProps {
 }
 
 const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; label: string; desc: string }> = [
-  { id: 'low', label: 'Low', desc: 'Fastest FPS, no shadows' },
-  { id: 'medium', label: 'Medium', desc: 'Balanced lights, smooth detail' },
-  { id: 'high', label: 'High', desc: 'Full shadows, dense dust' },
+  { id: 'low', label: 'Low', desc: 'Fastest FPS, low-end PCs' },
+  { id: 'medium', label: 'Medium', desc: 'Balanced 1x, smooth FPS' },
+  { id: 'high', label: 'High', desc: 'High res, dense detail' },
 ];
 
 const BASS_OPTIONS: Array<{ id: BassBoostLevel; label: string; desc: string }> = [

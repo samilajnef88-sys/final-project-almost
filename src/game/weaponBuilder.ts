@@ -17,6 +17,8 @@ export interface WeaponViewModel {
   muzzlePoint: THREE.Object3D;
   muzzleFlashGroup: THREE.Group;
   muzzleFlashLight: THREE.PointLight;
+  silencerMesh: THREE.Group | null;
+  silencerLength: number;
   hipPos: THREE.Vector3;
   adsPos: THREE.Vector3;
   hipRot: THREE.Euler;
@@ -51,8 +53,8 @@ function finalizeTex(
 
 /** Rich figured American walnut wood grain (albedo + bump + roughness) for shotgun stock & forend. */
 function createWalnutPbrMaps(maxAniso: number) {
-  const W = 512;
-  const H = 256;
+  const W = 256;
+  const H = 128;
   const [albedoC, actx] = makeCanvas(W, H);
   const [bumpC, bctx] = makeCanvas(W, H);
   const [roughC, rctx] = makeCanvas(W, H);
@@ -115,7 +117,7 @@ function createWalnutPbrMaps(maxAniso: number) {
 
 /** Parkerized gunmetal / brushed blued steel (albedo + bump + roughness) with realistic wear & micro-scratches. */
 function createParkerizedSteelMaps(maxAniso: number, baseShade = 48) {
-  const S = 512;
+  const S = 256;
   const [albedoC, actx] = makeCanvas(S, S);
   const [bumpC, bctx] = makeCanvas(S, S);
   const [roughC, rctx] = makeCanvas(S, S);
@@ -139,7 +141,7 @@ function createParkerizedSteelMaps(maxAniso: number, baseShade = 48) {
     rctx.fillRect(0, y, S, 2);
   }
 
-  for (let i = 0; i < 6500; i++) {
+  for (let i = 0; i < 1800; i++) {
     const px = Math.floor((((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1 * S);
     const py = Math.floor((((Math.sin(i * 78.233) * 43758.5453) % 1) + 1) % 1 * S);
     const delta = (i % 7) - 3;
@@ -269,11 +271,33 @@ function createCheckeringBumpMap(maxAniso: number): THREE.CanvasTexture {
   return finalizeTex(c, false, maxAniso, 2, 1);
 }
 
+interface SharedWeaponMaps {
+  steel: ReturnType<typeof createParkerizedSteelMaps>;
+  darkSteel: ReturnType<typeof createParkerizedSteelMaps>;
+  receiverSteel: ReturnType<typeof createParkerizedSteelMaps>;
+  walnut: ReturnType<typeof createWalnutPbrMaps>;
+  checker: THREE.CanvasTexture;
+  heatShield: ReturnType<typeof createHeatShieldMaps>;
+}
+let _sharedWeaponMaps: SharedWeaponMaps | null = null;
+function getSharedWeaponMaps(maxAniso: number): SharedWeaponMaps {
+  if (!_sharedWeaponMaps) {
+    _sharedWeaponMaps = {
+      steel: createParkerizedSteelMaps(maxAniso, 60),
+      darkSteel: createParkerizedSteelMaps(maxAniso, 34),
+      receiverSteel: createParkerizedSteelMaps(maxAniso, 64),
+      walnut: createWalnutPbrMaps(maxAniso),
+      checker: createCheckeringBumpMap(maxAniso),
+      heatShield: createHeatShieldMaps(maxAniso),
+    };
+  }
+  return _sharedWeaponMaps;
+}
+
 export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewModel {
   const root = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
-  const textures: THREE.Texture[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -283,25 +307,13 @@ export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewMode
     materials.push(m);
     return m;
   };
-  const trackTex = <T extends THREE.Texture>(t: T): T => {
-    textures.push(t);
-    return t;
-  };
 
-  // Shared procedural PBR weapon surface maps (brushed parkerized steel, walnut grain, grip checkering)
-  const sharedSteel = createParkerizedSteelMaps(maxAniso, 60);
-  trackTex(sharedSteel.map);
-  trackTex(sharedSteel.bumpMap);
-  trackTex(sharedSteel.roughnessMap);
-  const sharedDarkSteel = createParkerizedSteelMaps(maxAniso, 34);
-  trackTex(sharedDarkSteel.map);
-  trackTex(sharedDarkSteel.bumpMap);
-  trackTex(sharedDarkSteel.roughnessMap);
-  const sharedWalnut = createWalnutPbrMaps(maxAniso);
-  trackTex(sharedWalnut.map);
-  trackTex(sharedWalnut.bumpMap);
-  trackTex(sharedWalnut.roughnessMap);
-  const sharedChecker = trackTex(createCheckeringBumpMap(maxAniso));
+  // Shared procedural PBR weapon surface maps cached once across all weapons (never disposed per viewmodel)
+  const maps = getSharedWeaponMaps(maxAniso);
+  const sharedSteel = maps.steel;
+  const sharedDarkSteel = maps.darkSteel;
+  const sharedWalnut = maps.walnut;
+  const sharedChecker = maps.checker;
 
   // Weapon PBR materials
   const gunMetal = trackMat(
@@ -729,27 +741,12 @@ export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewMode
     hipPos = new THREE.Vector3(0.21, -0.165, -0.49);
     adsPos = new THREE.Vector3(0, -0.082, -0.34);
   } else if (id === 'shotgun') {
-    // Realistic M870 Trench Shotgun built with procedural PBR walnut, parkerized steel & perforated heat-shield maps
-    const walnut = createWalnutPbrMaps(maxAniso);
-    trackTex(walnut.map);
-    trackTex(walnut.bumpMap);
-    trackTex(walnut.roughnessMap);
-
-    const steelMaps = createParkerizedSteelMaps(maxAniso, 46);
-    trackTex(steelMaps.map);
-    trackTex(steelMaps.bumpMap);
-    trackTex(steelMaps.roughnessMap);
-
-    const receiverMaps = createParkerizedSteelMaps(maxAniso, 64);
-    trackTex(receiverMaps.map);
-    trackTex(receiverMaps.bumpMap);
-    trackTex(receiverMaps.roughnessMap);
-
-    const shieldMaps = createHeatShieldMaps(maxAniso);
-    trackTex(shieldMaps.map);
-    trackTex(shieldMaps.alphaMap);
-
-    const checkerBump = trackTex(createCheckeringBumpMap(maxAniso));
+    // Realistic M870 Trench Shotgun reusing cached procedural PBR walnut, parkerized steel & perforated heat-shield maps
+    const walnut = sharedWalnut;
+    const steelMaps = sharedDarkSteel;
+    const receiverMaps = maps.receiverSteel;
+    const shieldMaps = maps.heatShield;
+    const checkerBump = sharedChecker;
 
     const sgWalnut = trackMat(
       new THREE.MeshStandardMaterial({
@@ -1492,6 +1489,85 @@ export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewMode
   );
   muzzlePoint.add(muzzleFlashLight);
 
+  // Detachable tactical suppressor (hidden until player finds & attaches one)
+  let silencerMesh: THREE.Group | null = null;
+  let silencerLength = 0;
+  if (id === 'pistol' || id === 'smg' || id === 'rifle' || id === 'sniper') {
+    silencerLength = id === 'sniper' ? 0.26 : id === 'rifle' ? 0.21 : id === 'smg' ? 0.18 : 0.16;
+    const radius = id === 'sniper' ? 0.022 : id === 'rifle' ? 0.019 : id === 'smg' ? 0.0175 : 0.0155;
+    const group = new THREE.Group();
+    const bodyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x161a20,
+        roughness: 0.44,
+        metalness: 0.84,
+      }),
+    );
+    const ribMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x262c36,
+        roughness: 0.36,
+        metalness: 0.9,
+      }),
+    );
+    const bandMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x22d3ee,
+        emissive: 0x0e7490,
+        emissiveIntensity: 0.7,
+        roughness: 0.3,
+        metalness: 0.4,
+      }),
+    );
+    const boreMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x050608 }));
+
+    const tube = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius, radius, silencerLength, 14)),
+      bodyMat,
+    );
+    tube.rotation.x = Math.PI / 2;
+    tube.position.z = -silencerLength * 0.5 + 0.014;
+    group.add(tube);
+
+    const collar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius * 1.18, radius * 1.14, 0.028, 12)),
+      ribMat,
+    );
+    collar.rotation.x = Math.PI / 2;
+    collar.position.z = 0.008;
+    group.add(collar);
+
+    const band = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius * 1.08, radius * 1.08, 0.007, 14)),
+      bandMat,
+    );
+    band.rotation.x = Math.PI / 2;
+    band.position.z = -0.022;
+    group.add(band);
+
+    for (let i = 1; i <= 2; i++) {
+      const rib = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(radius * 1.07, radius * 1.07, 0.012, 14)),
+        ribMat,
+      );
+      rib.rotation.x = Math.PI / 2;
+      rib.position.z = -silencerLength * (0.28 + i * 0.25);
+      group.add(rib);
+    }
+
+    const bore = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(radius * 0.5, 10)),
+      boreMat,
+    );
+    bore.rotation.y = Math.PI;
+    bore.position.z = -silencerLength + 0.012;
+    group.add(bore);
+
+    group.visible = false;
+    muzzlePoint.add(group);
+    silencerMesh = group;
+  }
+
   root.position.copy(hipPos);
   root.rotation.copy(hipRot);
 
@@ -1503,6 +1579,8 @@ export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewMode
     muzzlePoint,
     muzzleFlashGroup,
     muzzleFlashLight,
+    silencerMesh,
+    silencerLength,
     hipPos,
     adsPos,
     hipRot,
@@ -1510,7 +1588,6 @@ export function buildWeaponViewModel(id: WeaponId, maxAniso = 4): WeaponViewMode
     dispose: () => {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
-      for (const t of textures) t.dispose();
     },
   };
 }

@@ -117,6 +117,10 @@ const INITIAL_HUD: HudSnapshot = {
   kills: 0,
   headshots: 0,
   ammoBlips: [],
+  silencerDurability: 0,
+  silencerAttached: false,
+  silencerCompatible: true,
+  silencerBlips: [],
   sniperScopeActive: false,
   flashlightOn: true,
   isBlackout: false,
@@ -1041,6 +1045,7 @@ export default function App() {
           onLockPointer={() => engineRef.current?.requestPointerLock()}
           onOpenPuzzle={openNearbyPuzzle}
           onSelectWeapon={(id) => engineRef.current?.selectWeapon(id)}
+          onToggleSilencer={() => engineRef.current?.toggleSilencer()}
         />
       )}
 

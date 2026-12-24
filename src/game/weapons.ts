@@ -28,6 +28,8 @@ export interface WeaponConfig {
   accentHex: string;
   tracerColor: number;
   isSniperScope?: boolean;
+  supportsSilencer?: boolean;
+  silencerWearPerShot?: number;
 }
 
 export const WEAPON_ORDER: WeaponId[] = [
@@ -63,6 +65,8 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     ammoCrateGain: 18,
     accentHex: '#f5c542',
     tracerColor: 0xffe484,
+    supportsSilencer: true,
+    silencerWearPerShot: 9,
   },
   revolver: {
     id: 'revolver',
@@ -132,6 +136,8 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     ammoCrateGain: 36,
     accentHex: '#38e8ff',
     tracerColor: 0x99f3ff,
+    supportsSilencer: true,
+    silencerWearPerShot: 6,
   },
   rifle: {
     id: 'rifle',
@@ -155,6 +161,8 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     ammoCrateGain: 30,
     accentHex: '#4ade80',
     tracerColor: 0xd8ffba,
+    supportsSilencer: true,
+    silencerWearPerShot: 7,
   },
   sniper: {
     id: 'sniper',
@@ -179,6 +187,8 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     accentHex: '#a3e635',
     tracerColor: 0xeaffb0,
     isSniperScope: true,
+    supportsSilencer: true,
+    silencerWearPerShot: 20,
   },
   lmg: {
     id: 'lmg',
@@ -281,3 +291,42 @@ export function computeDynamicCrosshairSpreadPx(
   const moveAdd = isAiming ? Math.min(4, moveSpeed * 0.35) : Math.min(12, moveSpeed * 1.05);
   return Math.round(base + moveAdd + recoilBloom * 18);
 }
+
+export const MAX_SILENCER_DURABILITY = 100;
+
+export function canWeaponEquipSilencer(id: WeaponId): boolean {
+  return Boolean(WEAPONS[id].supportsSilencer);
+}
+
+export function getSilencerWearPerShot(id: WeaponId): number {
+  return WEAPONS[id].silencerWearPerShot ?? 0;
+}
+
+export function consumeSilencerDurability(
+  durability: number,
+  weaponId: WeaponId,
+): { nextDurability: number; broke: boolean } {
+  const current = Math.max(0, Math.round(durability));
+  const wear = getSilencerWearPerShot(weaponId);
+  if (current <= 0 || wear <= 0) {
+    return { nextDurability: current, broke: false };
+  }
+  const next = Math.max(0, current - wear);
+  return { nextDurability: next, broke: next === 0 };
+}
+
+export function getShotHearRange(id: WeaponId, silenced: boolean): number {
+  if (silenced && canWeaponEquipSilencer(id)) {
+    if (id === 'sniper') return 11;
+    if (id === 'rifle') return 9;
+    if (id === 'smg') return 8;
+    return 7;
+  }
+  if (id === 'sniper') return 76;
+  if (id === 'shotgun') return 68;
+  if (id === 'lmg') return 58;
+  if (id === 'revolver') return 56;
+  if (id === 'rifle') return 52;
+  return 40;
+}
+

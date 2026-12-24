@@ -46,13 +46,17 @@ import {
   isWiresSolved,
 } from './puzzles';
 import {
+  MAX_SILENCER_DURABILITY,
   WEAPONS,
   WEAPON_ORDER,
   applyReload,
+  canWeaponEquipSilencer,
   computeBulletDamage,
   computeDynamicCrosshairSpreadPx,
   computeEnemyMaxHp,
+  consumeSilencerDurability,
   createInitialAmmoMap,
+  getShotHearRange,
 } from './weapons';
 
 test('all five curated multi-room maps parse cleanly with uniform rows, tight room footprints, reachable objectives, and enemy spawns', () => {
@@ -818,3 +822,46 @@ test('non-escape modes omit breaker and puzzle terminal colliders so invisible b
   assert.ok(expectedOmitted > 0, 'backrooms should have breakers or puzzle terminals in escape mode');
   assert.equal(withObjectives.length - withoutObjectives.length, expectedOmitted);
 });
+
+test('breakable silencer supports only threaded-barrel weapons, wears down to zero, and breaks cleanly', () => {
+  assert.equal(canWeaponEquipSilencer('pistol'), true);
+  assert.equal(canWeaponEquipSilencer('smg'), true);
+  assert.equal(canWeaponEquipSilencer('rifle'), true);
+  assert.equal(canWeaponEquipSilencer('sniper'), true);
+  assert.equal(canWeaponEquipSilencer('revolver'), false);
+  assert.equal(canWeaponEquipSilencer('shotgun'), false);
+  assert.equal(canWeaponEquipSilencer('lmg'), false);
+
+  // Sniper breaks a full silencer in exactly 5 shots (20 wear each)
+  let dur = MAX_SILENCER_DURABILITY;
+  let broke = false;
+  let shots = 0;
+  while (!broke && shots < 20) {
+    const res = consumeSilencerDurability(dur, 'sniper');
+    dur = res.nextDurability;
+    broke = res.broke;
+    shots += 1;
+  }
+  assert.equal(shots, 5);
+  assert.equal(dur, 0);
+  assert.equal(broke, true);
+
+  // Firing again at 0 durability stays clamped at 0 and does not re-trigger break
+  const afterBreak = consumeSilencerDurability(0, 'pistol');
+  assert.deepEqual(afterBreak, { nextDurability: 0, broke: false });
+
+  // Incompatible weapon does not consume silencer durability
+  const shotgunShot = consumeSilencerDurability(80, 'shotgun');
+  assert.deepEqual(shotgunShot, { nextDurability: 80, broke: false });
+
+  // Suppressed shots drastically reduce monster hearing range vs loud shots
+  for (const id of ['pistol', 'smg', 'rifle', 'sniper'] as const) {
+    assert.ok(
+      getShotHearRange(id, true) <= getShotHearRange(id, false) * 0.25,
+      `${id} silenced hearing range should be <= 25% of unsilenced`,
+    );
+  }
+  // Incompatible weapons always keep their loud hearing range
+  assert.equal(getShotHearRange('shotgun', true), getShotHearRange('shotgun', false));
+});
+

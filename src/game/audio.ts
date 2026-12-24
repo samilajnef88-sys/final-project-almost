@@ -842,7 +842,7 @@ export class HorrorAudioEngine {
     osc.stop(now + 0.038);
   }
 
-  public playWeaponShot(weaponId: WeaponId): void {
+  public playWeaponShot(weaponId: WeaponId, silenced = false): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
@@ -948,6 +948,26 @@ export class HorrorAudioEngine {
       osc.start(t);
       osc.stop(t + 0.065);
     };
+
+    if (silenced && (weaponId === 'pistol' || weaponId === 'smg' || weaponId === 'rifle' || weaponId === 'sniper')) {
+      // Muffled tactical suppressor: short pneumatic "thwip/pffft" + soft low tap + bolt click (no hallway reverb!)
+      const isHeavy = weaponId === 'sniper';
+      const isRifle = weaponId === 'rifle';
+      const puffPeak = isHeavy ? 0.34 : isRifle ? 0.28 : 0.22;
+      const puffDur = isHeavy ? 0.095 : isRifle ? 0.068 : 0.052;
+      sendNoiseBurst(0, puffDur, 'bandpass', isHeavy ? 1450 : 2100, isHeavy ? 420 : 680, 2.2, puffPeak, true, 0);
+      sendNoiseBurst(0, puffDur * 0.65, 'highpass', 3200, 1900, 1.4, puffPeak * 0.45, false, 0);
+      sendBodyPunch(0, 'sine', isHeavy ? 135 : 175, isHeavy ? 44 : 62, isHeavy ? 0.095 : 0.055, isHeavy ? 0.36 : 0.24, 380);
+      triggerMechanicalClick(isHeavy ? 0.055 : 0.028, 3400, 0.022, 0.14, 5.5);
+      if (isHeavy) {
+        triggerMechanicalClick(0.42, 2600, 0.04, 0.18, 5.2);
+        triggerMechanicalClick(0.56, 1460, 0.065, 0.2, 3.8);
+        triggerMechanicalClick(0.76, 2950, 0.045, 0.2, 4.8);
+      } else {
+        triggerCasingClink(0.28, 4200, 0.022);
+      }
+      return;
+    }
 
     if (weaponId === 'pistol') {
       // Tactical 9mm: crisp supersonic crack, warm tight low-mid thump, slide snap, double brass bounce
@@ -1193,6 +1213,83 @@ export class HorrorAudioEngine {
       g.connect(this.masterGain!);
       osc.start(now + i * 0.05);
       osc.stop(now + i * 0.05 + 0.1);
+    });
+  }
+
+  public playSilencerPickup(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Crisp metallic thread chime
+    [680, 1020, 1360].forEach((f, i) => {
+      const t = now + i * 0.045;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.06, t + 0.075);
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  public playSilencerToggle(attached: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const freqs = attached ? [1100, 1650] : [1500, 920];
+    freqs.forEach((f, i) => {
+      const t = now + i * 0.042;
+      const src = this.ctx!.createBufferSource();
+      src.buffer = this.noiseBuffer!;
+      const bp = this.ctx!.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = 4.6;
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain!);
+      src.start(t, Math.random() * 0.4, 0.05);
+    });
+  }
+
+  public playSilencerBreak(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    // Metallic shatter crack + escaping hiss + descending rattle
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2800, now);
+    bp.frequency.exponentialRampToValueAtTime(520, now + 0.24);
+    bp.Q.value = 2.0;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.42, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    crack.connect(bp);
+    bp.connect(cg);
+    cg.connect(this.masterGain);
+    crack.start(now, Math.random() * 0.3, 0.32);
+
+    [980, 660, 410].forEach((f, i) => {
+      const t = now + i * 0.055;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.45, t + 0.09);
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.12);
     });
   }
 

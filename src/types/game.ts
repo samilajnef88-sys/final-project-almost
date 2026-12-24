@@ -344,6 +344,10 @@ export interface HudSnapshot {
   kills: number;
   headshots: number;
   ammoBlips: RadarBlip[];
+  silencerDurability: number;
+  silencerAttached: boolean;
+  silencerCompatible: boolean;
+  silencerBlips: RadarBlip[];
   micEnabled: boolean;
   micActive: boolean;
   micLoudness: number;

@@ -1,4 +1,4 @@
-import { isSolidCell, tileToWorld, worldToTile, type AABB2D, type MapGridDefinition } from './maps';
+import { isSolidCell, tileToWorld, type AABB2D, type MapGridDefinition } from './maps';
 
 export interface GridCoord {
   col: number;
@@ -14,6 +14,7 @@ const CARDINAL_DIRS: readonly GridCoord[] = [
 
 /**
  * Shortest-path A* over the tile grid with Manhattan heuristic.
+ * Uses a binary min-heap and flat typed arrays to eliminate per-repath GC churn.
  * Returns tile waypoints from start (excluded) to goal (included).
  * Returns [] if already on goal or unreachable.
  */
@@ -27,68 +28,114 @@ export function findGridPath(
   if (start.col === goal.col && start.row === goal.row) return [];
   if (isSolidCell(grid, goal.col, goal.row)) {
     // Nudge goal to nearest walkable neighbor
-    const alt = CARDINAL_DIRS.map((d) => ({ col: goal.col + d.col, row: goal.row + d.row })).find(
-      (c) => !isSolidCell(grid, c.col, c.row),
-    );
+    let alt: GridCoord | undefined;
+    for (let i = 0; i < CARDINAL_DIRS.length; i++) {
+      const nc = goal.col + CARDINAL_DIRS[i].col;
+      const nr = goal.row + CARDINAL_DIRS[i].row;
+      if (!isSolidCell(grid, nc, nr)) {
+        alt = { col: nc, row: nr };
+        break;
+      }
+    }
     if (!alt) return [];
     goal = alt;
   }
 
-  const key = (c: number, r: number) => r * grid.width + c;
-  const gScore = new Map<number, number>();
-  const fScore = new Map<number, number>();
-  const cameFrom = new Map<number, GridCoord>();
-  const closed = new Set<number>();
-  const open: GridCoord[] = [start];
+  const w = grid.width;
+  const h = grid.height;
+  const total = w * h;
+  if (start.col < 0 || start.row < 0 || start.col >= w || start.row >= h) return [];
+  if (goal.col < 0 || goal.row < 0 || goal.col >= w || goal.row >= h) return [];
 
-  const startKey = key(start.col, start.row);
-  gScore.set(startKey, 0);
-  fScore.set(startKey, Math.abs(goal.col - start.col) + Math.abs(goal.row - start.row));
+  const gScore = new Float32Array(total);
+  gScore.fill(Infinity);
+  const fScore = new Float32Array(total);
+  fScore.fill(Infinity);
+  const cameFrom = new Int32Array(total);
+  cameFrom.fill(-1);
+  const state = new Uint8Array(total); // 0 = unvisited, 1 = open, 2 = closed
+
+  const startIdx = start.row * w + start.col;
+  const goalIdx = goal.row * w + goal.col;
+
+  gScore[startIdx] = 0;
+  fScore[startIdx] = Math.abs(goal.col - start.col) + Math.abs(goal.row - start.row);
+  state[startIdx] = 1;
+
+  // Binary min-heap storing flat tile indices ordered by fScore
+  const heap: number[] = [startIdx];
+  const heapPush = (idx: number) => {
+    let i = heap.length;
+    heap.push(idx);
+    const f = fScore[idx];
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (f >= fScore[heap[parent]]) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = idx;
+  };
+  const heapPop = (): number => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    const len = heap.length;
+    if (len > 0) {
+      const lastF = fScore[last];
+      let i = 0;
+      while (true) {
+        let left = (i << 1) + 1;
+        if (left >= len) break;
+        const right = left + 1;
+        let smallest = left;
+        if (right < len && fScore[heap[right]] < fScore[heap[left]]) smallest = right;
+        if (lastF <= fScore[heap[smallest]]) break;
+        heap[i] = heap[smallest];
+        i = smallest;
+      }
+      heap[i] = last;
+    }
+    return top;
+  };
 
   let iterations = 0;
-  while (open.length > 0 && iterations++ < maxIterations) {
-    let bestIdx = 0;
-    let bestF = fScore.get(key(open[0].col, open[0].row)) ?? Infinity;
-    for (let i = 1; i < open.length; i++) {
-      const f = fScore.get(key(open[i].col, open[i].row)) ?? Infinity;
-      if (f < bestF) {
-        bestF = f;
-        bestIdx = i;
-      }
-    }
+  while (heap.length > 0 && iterations++ < maxIterations) {
+    const curIdx = heapPop();
+    if (state[curIdx] === 2) continue;
 
-    const current = open.splice(bestIdx, 1)[0];
-    if (current.col === goal.col && current.row === goal.row) {
+    if (curIdx === goalIdx) {
       const path: GridCoord[] = [];
-      let cur: GridCoord | undefined = current;
-      while (cur && !(cur.col === start.col && cur.row === start.row)) {
-        path.push(cur);
-        cur = cameFrom.get(key(cur.col, cur.row));
+      let idx = curIdx;
+      while (idx !== startIdx && idx !== -1) {
+        const r = Math.floor(idx / w);
+        const c = idx - r * w;
+        path.push({ col: c, row: r });
+        idx = cameFrom[idx];
       }
       path.reverse();
       return path;
     }
 
-    const curKey = key(current.col, current.row);
-    closed.add(curKey);
-    const curG = gScore.get(curKey) ?? Infinity;
+    state[curIdx] = 2;
+    const curRow = Math.floor(curIdx / w);
+    const curCol = curIdx - curRow * w;
+    const tentativeG = gScore[curIdx] + 1;
 
-    for (const dir of CARDINAL_DIRS) {
-      const nc = current.col + dir.col;
-      const nr = current.row + dir.row;
+    for (let d = 0; d < 4; d++) {
+      const nc = curCol + CARDINAL_DIRS[d].col;
+      const nr = curRow + CARDINAL_DIRS[d].row;
+      if (nc < 0 || nr < 0 || nc >= w || nr >= h) continue;
       if (isSolidCell(grid, nc, nr)) continue;
-      const nKey = key(nc, nr);
-      if (closed.has(nKey)) continue;
-      if (blockedKeys && blockedKeys.has(nKey) && !(nc === goal.col && nr === goal.row)) continue;
+      const nIdx = nr * w + nc;
+      if (state[nIdx] === 2) continue;
+      if (blockedKeys && blockedKeys.has(nIdx) && nIdx !== goalIdx) continue;
 
-      const tentativeG = curG + 1;
-      if (tentativeG < (gScore.get(nKey) ?? Infinity)) {
-        cameFrom.set(nKey, current);
-        gScore.set(nKey, tentativeG);
-        fScore.set(nKey, tentativeG + Math.abs(goal.col - nc) + Math.abs(goal.row - nr));
-        if (!open.some((node) => node.col === nc && node.row === nr)) {
-          open.push({ col: nc, row: nr });
-        }
+      if (tentativeG < gScore[nIdx]) {
+        cameFrom[nIdx] = curIdx;
+        gScore[nIdx] = tentativeG;
+        fScore[nIdx] = tentativeG + Math.abs(goal.col - nc) + Math.abs(goal.row - nr);
+        state[nIdx] = 1;
+        heapPush(nIdx);
       }
     }
   }
@@ -98,7 +145,7 @@ export function findGridPath(
 
 /**
  * Checks whether a clear line of sight exists between two world points.
- * Uses fine step marching against solid cells.
+ * Uses zero-allocation 2D DDA grid traversal (Amanatides-Woo).
  */
 export function hasLineOfSight(
   grid: MapGridDefinition,
@@ -110,19 +157,57 @@ export function hasLineOfSight(
 ): boolean {
   const dx = x2 - x1;
   const dz = z2 - z1;
-  const dist = Math.hypot(dx, dz);
-  if (dist > maxDistance) return false;
-  if (dist < 0.05) return true;
+  const distSq = dx * dx + dz * dz;
+  if (distSq > maxDistance * maxDistance) return false;
+  if (distSq < 0.0025) return true;
 
-  const step = Math.min(0.32, grid.meta.tileSize * 0.12);
-  const steps = Math.ceil(dist / step);
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const tile = worldToTile(grid, x1 + dx * t, z1 + dz * t);
-    if (isSolidCell(grid, tile.col, tile.row)) {
-      return false;
-    }
+  const ts = grid.meta.tileSize;
+  const halfW = (grid.width * ts) / 2;
+  const halfH = (grid.height * ts) / 2;
+
+  const gx1 = (x1 + halfW) / ts;
+  const gz1 = (z1 + halfH) / ts;
+  const gx2 = (x2 + halfW) / ts;
+  const gz2 = (z2 + halfH) / ts;
+
+  let col = Math.floor(gx1);
+  let row = Math.floor(gz1);
+  const endCol = Math.floor(gx2);
+  const endRow = Math.floor(gz2);
+
+  if (col === endCol && row === endRow) {
+    return !isSolidCell(grid, col, row);
   }
+
+  const rayDX = gx2 - gx1;
+  const rayDZ = gz2 - gz1;
+  const stepX = rayDX > 0 ? 1 : rayDX < 0 ? -1 : 0;
+  const stepZ = rayDZ > 0 ? 1 : rayDZ < 0 ? -1 : 0;
+
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / rayDX) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / rayDZ) : Infinity;
+
+  let tMaxX =
+    stepX > 0 ? (col + 1 - gx1) * tDeltaX : stepX < 0 ? (gx1 - col) * tDeltaX : Infinity;
+  let tMaxZ =
+    stepZ > 0 ? (row + 1 - gz1) * tDeltaZ : stepZ < 0 ? (gz1 - row) * tDeltaZ : Infinity;
+
+  // Walk interior tiles strictly before destination endpoint
+  const maxSteps = grid.width + grid.height + 4;
+  for (let i = 0; i < maxSteps; i++) {
+    if (tMaxX < tMaxZ) {
+      if (tMaxX >= 1) break;
+      col += stepX;
+      tMaxX += tDeltaX;
+    } else {
+      if (tMaxZ >= 1) break;
+      row += stepZ;
+      tMaxZ += tDeltaZ;
+    }
+    if (col === endCol && row === endRow) return true;
+    if (isSolidCell(grid, col, row)) return false;
+  }
+
   return true;
 }
 

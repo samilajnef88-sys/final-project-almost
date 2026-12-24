@@ -17,6 +17,7 @@ interface GameHudProps {
   onLockPointer: () => void;
   onOpenPuzzle: () => void;
   onSelectWeapon?: (id: WeaponId) => void;
+  onToggleSilencer?: () => void;
 }
 
 export function GameHud({
@@ -32,6 +33,7 @@ export function GameHud({
   onLockPointer,
   onOpenPuzzle,
   onSelectWeapon,
+  onToggleSilencer,
 }: GameHudProps) {
   const mapMeta = MAP_THEMES[mapId];
   const danger = Math.max(0, Math.min(1, hud.dangerLevel));
@@ -255,7 +257,7 @@ export function GameHud({
 
       {/* Top-Left: Minimal translucent timer & compact objective counters */}
       <div className="fixed top-4 left-5 flex flex-col gap-1.5">
-        <div className="flex items-center gap-3 px-2.5 py-1.5 bg-[#090b0f]/52 backdrop-blur-[2px]">
+        <div className="flex items-center gap-3 px-2.5 py-1.5 bg-[#090b0f]/78 border border-[#e8e6e1]/10">
           <div
             className="font-mono text-3xl font-semibold tracking-tight tabular-nums leading-none text-[#f2f0ec]"
             data-testid="survival-timer"
@@ -482,7 +484,7 @@ export function GameHud({
         {(hud.micEnabled || hud.micActive) && (
           <div
             data-testid="mic-level-bar"
-            className="bg-[#090b0f]/62 backdrop-blur-[2px] border border-[#e8e6e1]/12 px-2.5 py-2 flex flex-col gap-1.5"
+            className="bg-[#090b0f]/82 border border-[#e8e6e1]/12 px-2.5 py-2 flex flex-col gap-1.5"
             aria-label="Microphone sound level meter"
           >
             <div className="flex items-center justify-between text-[10px] font-mono tracking-wider">
@@ -568,6 +570,61 @@ export function GameHud({
               </div>
             )}
 
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-silencer-toggle"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleSilencer?.();
+              }}
+              title="Toggle silencer attachment [V]"
+              className="flex flex-col gap-0.5 w-full px-1.5 py-1 border border-[#e8e6e1]/12 bg-[#090b0f]/55 hover:border-[#22d3ee]/50 transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono leading-none">
+                <span className="text-[#aeb4be] tracking-wide">
+                  <span className="text-[#e8e6e1]/70">[V]</span> SILENCER
+                </span>
+                <span
+                  className={
+                    hud.silencerDurability <= 0
+                      ? 'text-[#7c8391]'
+                      : !hud.silencerCompatible
+                        ? 'text-[#7c8391]'
+                        : hud.silencerAttached
+                          ? hud.silencerDurability < 25
+                            ? 'text-[#ff525c] font-semibold'
+                            : hud.silencerDurability < 45
+                              ? 'text-[#f5c542] font-semibold'
+                              : 'text-[#22d3ee] font-semibold'
+                          : 'text-[#b5bcc7]'
+                  }
+                >
+                  {hud.silencerDurability <= 0
+                    ? 'NONE'
+                    : !hud.silencerCompatible
+                      ? 'N/A'
+                      : `${hud.silencerAttached ? 'ON' : 'OFF'} · ${hud.silencerDurability}%`}
+                </span>
+              </div>
+              <div className="w-full h-1 bg-[#050608]/85 overflow-hidden">
+                <div
+                  className="h-full transition-[width] duration-100"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, hud.silencerDurability))}%`,
+                    backgroundColor:
+                      hud.silencerDurability < 20
+                        ? '#ff525c'
+                        : hud.silencerDurability < 40
+                          ? '#f5c542'
+                          : hud.silencerAttached && hud.silencerCompatible
+                            ? '#22d3ee'
+                            : '#5b6b7d',
+                  }}
+                />
+              </div>
+            </button>
+
             <div className="flex items-center gap-1">
               {WEAPON_ORDER.map((wid) => {
                 const w = WEAPONS[wid];
@@ -635,6 +692,23 @@ export function GameHud({
                     <line x1={bx - 3} y1={by} x2={bx + 3} y2={by} stroke="#69ff9c" strokeWidth="1.8" />
                     <line x1={bx} y1={by - 3} x2={bx} y2={by + 3} stroke="#69ff9c" strokeWidth="1.8" />
                   </g>
+                );
+              })}
+
+            {/* Tactical silencer cyan diamond blips (Shooter Mode) */}
+            {hud.shooterEnabled &&
+              hud.silencerBlips.map((blip, idx) => {
+                const r = blip.distNorm * 42;
+                const bx = Math.sin(blip.angleRad) * r;
+                const by = -Math.cos(blip.angleRad) * r;
+                return (
+                  <polygon
+                    key={`sil-${idx}`}
+                    points={`${bx},${by - 4} ${bx + 3.2},${by} ${bx},${by + 4} ${bx - 3.2},${by}`}
+                    fill="#22d3ee"
+                    stroke="#062028"
+                    strokeWidth="0.7"
+                  />
                 );
               })}
 

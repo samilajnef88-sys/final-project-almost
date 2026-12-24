@@ -30,13 +30,17 @@ import {
   type PlayerKinematics,
 } from './rules';
 import {
+  MAX_SILENCER_DURABILITY,
   WEAPON_ORDER,
   WEAPONS,
   applyReload,
+  canWeaponEquipSilencer,
   computeBulletDamage,
   computeDynamicCrosshairSpreadPx,
   computeEnemyMaxHp,
+  consumeSilencerDurability,
   createInitialAmmoMap,
+  getShotHearRange,
   type WeaponAmmoState,
 } from './weapons';
 import { buildWeaponViewModel, type WeaponViewModel } from './weaponBuilder';
@@ -60,6 +64,7 @@ interface LiveEnemyVisual {
   hp: number;
   maxHp: number;
   hitFlashTimer: number;
+  wasFlashing: boolean;
   hpBarGroup: THREE.Group;
   hpBarFill: THREE.Mesh;
   hpBarMat: THREE.MeshBasicMaterial;
@@ -89,6 +94,15 @@ interface AmmoPickupVisual {
   bobPhase: number;
 }
 
+interface SilencerPickupVisual {
+  group: THREE.Group;
+  itemMesh: THREE.Group;
+  x: number;
+  z: number;
+  collected: boolean;
+  bobPhase: number;
+}
+
 interface RemotePlayerVisual {
   group: THREE.Group;
   targetX: number;
@@ -109,6 +123,11 @@ export interface EngineCallbacks {
 
 const _tmpVec = new THREE.Vector3();
 const _billboardQuat = new THREE.Quaternion();
+const _rayNdc = new THREE.Vector2();
+const _hitPoint = new THREE.Vector3();
+const _muzzleWorld = new THREE.Vector3();
+const _deathPos = new THREE.Vector3();
+const MAX_ACTIVE_SPARKS = 60;
 
 function detectSoftwareGl(): boolean {
   try {
@@ -145,6 +164,16 @@ export class FriendsHorrorEngine {
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
   private handRimLight: THREE.PointLight;
+  private envTexture: THREE.Texture | null = null;
+  private envAttempted = false;
+  private enemyTextureCache = new Map<string, THREE.Texture>();
+  private enemyHpBgMat = new THREE.MeshBasicMaterial({
+    color: 0x090b0f,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+  });
+  private sparkMatCache = new Map<number, THREE.MeshBasicMaterial>();
   private flashlightOn = true;
 
   private screenState: GameScreenState = 'title';
@@ -251,6 +280,9 @@ export class FriendsHorrorEngine {
   private tracers: TracerEffect[] = [];
   private sparks: SparkParticle[] = [];
   private ammoPickups: AmmoPickupVisual[] = [];
+  private silencerPickups: SilencerPickupVisual[] = [];
+  private silencerDurability = 0; // 0 = none / broken, 1..100 = usable
+  private silencerAttached = false;
   private raycaster = new THREE.Raycaster();
   private sparkGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
   private hpBgGeo = new THREE.PlaneGeometry(1.5, 0.14);
@@ -258,6 +290,26 @@ export class FriendsHorrorEngine {
   private ammoBoxGeo = new THREE.BoxGeometry(0.62, 0.34, 0.42);
   private ammoStripeGeo = new THREE.BoxGeometry(0.64, 0.08, 0.44);
   private ammoRingGeo = new THREE.RingGeometry(0.45, 0.58, 20);
+  private silencerBodyGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.72, 14);
+  private silencerCollarGeo = new THREE.CylinderGeometry(0.11, 0.105, 0.14, 12);
+  private silencerBandGeo = new THREE.CylinderGeometry(0.094, 0.094, 0.06, 14);
+  private silencerRingGeo = new THREE.RingGeometry(0.44, 0.57, 20);
+  private silencerBodyMat = new THREE.MeshStandardMaterial({ color: 0x171c24, roughness: 0.38, metalness: 0.86 });
+  private silencerCollarMat = new THREE.MeshStandardMaterial({ color: 0x323a48, roughness: 0.32, metalness: 0.92 });
+  private silencerBandMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+  private silencerRingMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.44,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
   private ammoBoxMat = new THREE.MeshStandardMaterial({ color: 0x3f5438, roughness: 0.55, metalness: 0.35 });
   private ammoStripeMat = new THREE.MeshStandardMaterial({
     color: 0xf5c542,
@@ -302,7 +354,7 @@ export class FriendsHorrorEngine {
       this.settings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      190,
+      95,
     );
 
     let renderer: THREE.WebGLRenderer;
@@ -331,14 +383,8 @@ export class FriendsHorrorEngine {
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    // Studio environment map for PBR reflections (gracefully skipped on limited WebGL drivers)
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
-    } catch {
-      this.scene.environment = null;
-    }
+    // Studio environment map created lazily for medium/high quality (skipped on low for peak integrated GPU FPS)
+    this.syncEnvironmentMap();
 
     // Base atmospheric lights (updated per map theme)
     this.hemiLight = new THREE.HemisphereLight(0x7b989e, 0x1e1d18, 0.85);
@@ -363,14 +409,11 @@ export class FriendsHorrorEngine {
     this.camera.add(this.handRimLight);
 
     this.camera.add(this.weaponRig);
-    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy?.() ?? 4);
-    for (const wid of WEAPON_ORDER) {
-      const vm = buildWeaponViewModel(wid, maxAniso);
-      vm.root.visible = wid === this.activeWeaponId;
-      this.weaponRig.add(vm.root);
-      this.weaponModels.set(wid, vm);
-    }
     this.weaponRig.visible = this.settings.shooterEnabled;
+    this.handRimLight.visible = this.weaponRig.visible;
+    if (this.settings.shooterEnabled) {
+      this.ensureWeaponModel(this.activeWeaponId);
+    }
 
     // Soft radial aura texture behind floating meme faces
     const auraC = document.createElement('canvas');
@@ -410,21 +453,52 @@ export class FriendsHorrorEngine {
     this.startLoop();
   }
 
+  private syncEnvironmentMap(): void {
+    if (this.settings.graphicsQuality === 'low') {
+      this.scene.environment = null;
+      return;
+    }
+    if (!this.envAttempted) {
+      this.envAttempted = true;
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+      } catch {
+        this.envTexture = null;
+      }
+    }
+    this.scene.environment = this.envTexture;
+  }
+
+  private ensureWeaponModel(id: WeaponId): WeaponViewModel {
+    const existing = this.weaponModels.get(id);
+    if (existing) return existing;
+    const maxAniso =
+      this.settings.graphicsQuality === 'low'
+        ? 1
+        : Math.min(4, this.renderer.capabilities.getMaxAnisotropy?.() ?? 4);
+    const vm = buildWeaponViewModel(id, maxAniso);
+    vm.root.visible = id === this.activeWeaponId;
+    this.weaponRig.add(vm.root);
+    this.weaponModels.set(id, vm);
+    this.syncWeaponSilencerVisual(id);
+    return vm;
+  }
+
   private applyRendererQuality(): void {
     const q = this.settings.graphicsQuality;
+    // No light casts shadows in this engine; keeping shadowMap disabled eliminates unused shader overhead.
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.autoUpdate = false;
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      this.renderer.shadowMap.autoUpdate = false;
       return;
     }
     const maxDpr = window.devicePixelRatio || 1;
-    const targetDpr = q === 'low' ? 0.85 : q === 'high' ? Math.min(maxDpr, 2) : Math.min(maxDpr, 1.35);
+    const targetDpr = q === 'low' ? 0.75 : q === 'high' ? Math.min(maxDpr, 1.5) : 1.0;
     this.renderer.setPixelRatio(targetDpr);
-    const shadowsOn = q !== 'low';
-    this.renderer.shadowMap.enabled = shadowsOn;
-    this.renderer.shadowMap.autoUpdate = q === 'high';
-    if (shadowsOn) this.renderer.shadowMap.needsUpdate = true;
+    if (this.scene) this.syncEnvironmentMap();
   }
 
   private preloadAllEnemyClips(): void {
@@ -608,9 +682,16 @@ export class FriendsHorrorEngine {
     }
     if (shooterChanged) {
       this.weaponRig.visible = this.settings.shooterEnabled && this.screenState === 'playing';
-      if (this.settings.shooterEnabled && this.ammoPickups.length === 0 && this.screenState === 'playing') {
-        this.spawnMapAmmoCrates();
-      } else if (!this.settings.shooterEnabled) {
+      this.handRimLight.visible = this.weaponRig.visible;
+      if (this.settings.shooterEnabled) {
+        this.ensureWeaponModel(this.activeWeaponId);
+        if (this.ammoPickups.length === 0 && this.screenState === 'playing') {
+          this.spawnMapAmmoCrates();
+        }
+        if (this.silencerPickups.length === 0 && this.screenState === 'playing') {
+          this.spawnMapSilencers();
+        }
+      } else {
         this.fireHeld = false;
         this.adsHeld = false;
         this.adsToggle = false;
@@ -627,7 +708,10 @@ export class FriendsHorrorEngine {
       } else if (prevState === 'playing' || prevState === 'paused') {
         this.resetObjectives();
         this.spawnInitialRunEnemies();
-        if (this.settings.shooterEnabled) this.spawnMapAmmoCrates();
+        if (this.settings.shooterEnabled) {
+          this.spawnMapAmmoCrates();
+          this.spawnMapSilencers();
+        }
       }
     }
   }
@@ -681,12 +765,17 @@ export class FriendsHorrorEngine {
     this.spawnInitialRunEnemies();
     if (this.settings.shooterEnabled) {
       this.spawnMapAmmoCrates();
+      this.spawnMapSilencers();
     }
 
     const diff = DIFFICULTY_CONFIGS[this.settings.difficulty] ?? DIFFICULTY_CONFIGS.normal;
     this.spawnTimer = diff.spawnIntervalSec;
     this.screenState = 'playing';
     this.weaponRig.visible = this.settings.shooterEnabled;
+    this.handRimLight.visible = this.weaponRig.visible;
+    if (this.settings.shooterEnabled) {
+      this.ensureWeaponModel(this.activeWeaponId);
+    }
     if (this.settings.micDetectionEnabled) {
       void this.enableMicrophone();
     }
@@ -718,6 +807,7 @@ export class FriendsHorrorEngine {
     this.adsHeld = false;
     this.adsToggle = false;
     this.weaponRig.visible = false;
+    this.handRimLight.visible = false;
     this.clearShooterEffects();
     this.keysHeld.clear();
     this.exitPointerLock();
@@ -936,6 +1026,11 @@ export class FriendsHorrorEngine {
       this.flashlight.decay = 1.25;
       this.handRimLight.intensity = 0.06;
     }
+    const targetFar = isBlackout ? 65 : isDarker ? 80 : 95;
+    if (this.camera.far !== targetFar) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
 
     if (this.builtMap) {
       const lightScale = isBlackout ? 0 : isDarker ? 0.24 : 1;
@@ -983,7 +1078,6 @@ export class FriendsHorrorEngine {
       (e.faceMesh.material as THREE.Material).dispose();
       (e.auraMesh.material as THREE.Material).dispose();
       e.hpBarMat.dispose();
-      e.texture.dispose();
     }
     this.liveEnemies = [];
   }
@@ -997,19 +1091,24 @@ export class FriendsHorrorEngine {
     this.tracers = [];
     for (const s of this.sparks) {
       this.scene.remove(s.mesh);
-      (s.mesh.material as THREE.Material).dispose();
     }
     this.sparks = [];
     for (const a of this.ammoPickups) {
       this.scene.remove(a.group);
     }
     this.ammoPickups = [];
+    for (const s of this.silencerPickups) {
+      this.scene.remove(s.group);
+    }
+    this.silencerPickups = [];
   }
 
   private resetShooterState(): void {
     this.clearShooterEffects();
     this.activeWeaponId = 'pistol';
     this.ammoMap = createInitialAmmoMap();
+    this.silencerDurability = 0;
+    this.silencerAttached = false;
     this.fireHeld = false;
     this.fireCooldown = 0;
     this.adsHeld = false;
@@ -1029,8 +1128,124 @@ export class FriendsHorrorEngine {
     for (const [id, vm] of this.weaponModels.entries()) {
       vm.root.visible = id === this.activeWeaponId;
       vm.muzzleFlashGroup.visible = false;
+      vm.muzzleFlashGroup.position.z = 0;
+      vm.muzzleFlashGroup.scale.setScalar(1);
       vm.muzzleFlashLight.intensity = 0;
+      if (vm.silencerMesh) vm.silencerMesh.visible = false;
     }
+  }
+
+  private syncWeaponSilencerVisual(id: WeaponId): void {
+    const vm = this.weaponModels.get(id);
+    if (!vm) return;
+    const mounted =
+      this.silencerAttached && this.silencerDurability > 0 && canWeaponEquipSilencer(id);
+    if (vm.silencerMesh) {
+      vm.silencerMesh.visible = mounted;
+    }
+    if (mounted) {
+      vm.muzzleFlashGroup.position.z = -vm.silencerLength;
+      vm.muzzleFlashGroup.scale.setScalar(0.28);
+    } else {
+      vm.muzzleFlashGroup.position.z = 0;
+      vm.muzzleFlashGroup.scale.setScalar(1);
+    }
+  }
+
+  private spawnSilencerAt(x: number, z: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+
+    const itemMesh = new THREE.Group();
+    itemMesh.position.y = 0.28;
+    const tube = new THREE.Mesh(this.silencerBodyGeo, this.silencerBodyMat);
+    tube.rotation.z = Math.PI / 2;
+    const collar = new THREE.Mesh(this.silencerCollarGeo, this.silencerCollarMat);
+    collar.rotation.z = Math.PI / 2;
+    collar.position.x = -0.32;
+    const band = new THREE.Mesh(this.silencerBandGeo, this.silencerBandMat);
+    band.rotation.z = Math.PI / 2;
+    band.position.x = -0.14;
+    itemMesh.add(tube, collar, band);
+    itemMesh.rotation.z = 0.2;
+
+    const ring = new THREE.Mesh(this.silencerRingGeo, this.silencerRingMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    g.add(itemMesh, ring);
+    this.scene.add(g);
+    this.silencerPickups.push({
+      group: g,
+      itemMesh,
+      x,
+      z,
+      collected: false,
+      bobPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private spawnMapSilencers(): void {
+    // 1. Place a clearly visible ground silencer a short distance ahead of spawn
+    const fwdX = -Math.sin(this.grid.spawnTile.yaw);
+    const fwdZ = -Math.cos(this.grid.spawnTile.yaw);
+    const nearPos = resolveCircleCollisions(
+      this.player.x + fwdX * 5.8,
+      this.player.z + fwdZ * 5.8,
+      0.55,
+      this.colliders,
+    );
+    this.spawnSilencerAt(nearPos.x, nearPos.z);
+
+    // 2. Place 2 additional tactical silencers across outer rooms/corridors
+    const spots = [
+      this.grid.keyTiles[1] ?? this.grid.keyTiles[0],
+      this.grid.breakerTiles[1] ?? this.grid.puzzleTiles[1] ?? this.grid.enemySpawns[0],
+    ].filter(Boolean);
+    for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
+      const w = tileToWorld(this.grid, sp.col, sp.row);
+      const offX = w.x + (i % 2 === 0 ? -1.9 : 1.9);
+      const offZ = w.z + (i % 2 === 0 ? 1.5 : -1.5);
+      const resolved = resolveCircleCollisions(offX, offZ, 0.55, this.colliders);
+      this.spawnSilencerAt(resolved.x, resolved.z);
+    }
+  }
+
+  private ensureGroundSilencerSupply(): void {
+    let remaining = 0;
+    for (const s of this.silencerPickups) {
+      if (!s.collected) remaining += 1;
+    }
+    if (remaining < 2) {
+      const tile = pickSpawnTileAwayFrom(this.grid, this.player.x, this.player.z, 14);
+      const pos = tileToWorld(this.grid, tile.col, tile.row);
+      const resolved = resolveCircleCollisions(pos.x, pos.z, 0.55, this.colliders);
+      this.spawnSilencerAt(resolved.x, resolved.z);
+    }
+  }
+
+  public toggleSilencer(): void {
+    if (!this.settings.shooterEnabled || this.screenState !== 'playing') return;
+    if (this.silencerDurability <= 0) {
+      this.pickupToast = 'No silencer! Find one on the ground';
+      this.pickupToastTimer = 1.9;
+      this.emitHudNow();
+      return;
+    }
+    if (!canWeaponEquipSilencer(this.activeWeaponId)) {
+      this.pickupToast = `${WEAPONS[this.activeWeaponId].shortName} can't mount a silencer`;
+      this.pickupToastTimer = 1.9;
+      this.emitHudNow();
+      return;
+    }
+    this.silencerAttached = !this.silencerAttached;
+    this.syncWeaponSilencerVisual(this.activeWeaponId);
+    this.audio.playSilencerToggle(this.silencerAttached);
+    this.pickupToast = this.silencerAttached
+      ? `Silencer Attached (${this.silencerDurability}%)`
+      : `Silencer Detached (${this.silencerDurability}%)`;
+    this.pickupToastTimer = 1.6;
+    this.emitHudNow();
   }
 
   private spawnAmmoCrateAt(x: number, z: number): void {
@@ -1073,11 +1288,13 @@ export class FriendsHorrorEngine {
     this.swapAnim = 1.0;
     this.fireCooldown = 0.16;
     this.weaponRigInitialized = false;
+    this.ensureWeaponModel(id);
     for (const [wid, vm] of this.weaponModels.entries()) {
       vm.root.visible = wid === id;
       vm.muzzleFlashGroup.visible = false;
       vm.muzzleFlashLight.intensity = 0;
     }
+    this.syncWeaponSilencerVisual(id);
     this.audio.playWeaponSwap();
     this.emitHudNow();
   }
@@ -1106,12 +1323,13 @@ export class FriendsHorrorEngine {
   }
 
   private spawnImpactSparks(pos: THREE.Vector3, colorHex: number, count: number, speed = 6.5): void {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 1,
-      });
+    let mat = this.sparkMatCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.sparkMatCache.set(colorHex, mat);
+    }
+    const allowed = Math.min(count, Math.max(0, MAX_ACTIVE_SPARKS - this.sparks.length));
+    for (let i = 0; i < allowed; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.position.copy(pos);
       this.scene.add(mesh);
@@ -1120,8 +1338,8 @@ export class FriendsHorrorEngine {
         vx: (Math.random() - 0.5) * speed * 2,
         vy: 1.5 + Math.random() * speed * 1.1,
         vz: (Math.random() - 0.5) * speed * 2,
-        life: 0.25 + Math.random() * 0.28,
-        maxLife: 0.52,
+        life: 0.22 + Math.random() * 0.24,
+        maxLife: 0.46,
       });
     }
   }
@@ -1143,38 +1361,46 @@ export class FriendsHorrorEngine {
 
     ammo.mag -= 1;
     this.fireCooldown = w.fireRateSec;
+    const isSilenced =
+      this.silencerAttached && this.silencerDurability > 0 && canWeaponEquipSilencer(w.id);
+    const recoilScale = isSilenced ? 0.82 : 1.0;
     const heavyScale =
-      w.id === 'sniper' ? 1.35 : w.id === 'shotgun' ? 1.1 : w.id === 'revolver' ? 0.92 : w.id === 'lmg' ? 0.54 : w.id === 'pistol' ? 0.6 : 0.46;
+      (w.id === 'sniper' ? 1.35 : w.id === 'shotgun' ? 1.1 : w.id === 'revolver' ? 0.92 : w.id === 'lmg' ? 0.54 : w.id === 'pistol' ? 0.6 : 0.46) *
+      recoilScale;
     this.recoilKick = Math.min(1.45, this.recoilKick + heavyScale);
-    this.recoilBloom = Math.min(1.4, this.recoilBloom + (w.id === 'shotgun' || w.id === 'sniper' ? 0.9 : w.id === 'revolver' ? 0.55 : w.id === 'pistol' ? 0.32 : 0.2));
-    this.player.pitch = Math.min(1.25, this.player.pitch + w.recoilPitch * (this.adsBlend > 0.5 ? 0.55 : 1.0));
-    this.player.yaw += (Math.random() - 0.5) * w.recoilYaw * 2;
-    this.cameraTrauma = Math.min(1.0, this.cameraTrauma + (w.id === 'sniper' ? 0.58 : w.id === 'shotgun' ? 0.46 : w.id === 'revolver' ? 0.3 : w.id === 'pistol' ? 0.14 : 0.1));
-    this.muzzleFlashTimer = w.id === 'sniper' ? 0.08 : 0.055;
-    this.audio.playWeaponShot(w.id);
-    const shotHearRange =
-      w.id === 'sniper'
-        ? 76
-        : w.id === 'shotgun'
-          ? 68
-          : w.id === 'lmg'
-            ? 58
-            : w.id === 'revolver'
-              ? 56
-              : w.id === 'rifle'
-                ? 52
-                : 40;
+    this.recoilBloom = Math.min(1.4, this.recoilBloom + (w.id === 'shotgun' || w.id === 'sniper' ? 0.9 : w.id === 'revolver' ? 0.55 : w.id === 'pistol' ? 0.32 : 0.2) * recoilScale);
+    this.player.pitch = Math.min(1.25, this.player.pitch + w.recoilPitch * recoilScale * (this.adsBlend > 0.5 ? 0.55 : 1.0));
+    this.player.yaw += (Math.random() - 0.5) * w.recoilYaw * recoilScale * 2;
+    this.cameraTrauma = Math.min(1.0, this.cameraTrauma + (w.id === 'sniper' ? 0.58 : w.id === 'shotgun' ? 0.46 : w.id === 'revolver' ? 0.3 : w.id === 'pistol' ? 0.14 : 0.1) * (isSilenced ? 0.65 : 1.0));
+    this.muzzleFlashTimer = isSilenced ? 0.032 : w.id === 'sniper' ? 0.08 : 0.055;
+    this.audio.playWeaponShot(w.id, isSilenced);
+    const shotHearRange = getShotHearRange(w.id, isSilenced);
     this.pendingGunshotRange = Math.max(this.pendingGunshotRange, shotHearRange);
 
-    const vm = this.weaponModels.get(this.activeWeaponId);
-    const muzzleWorld = new THREE.Vector3();
+    const vm = this.ensureWeaponModel(this.activeWeaponId);
     if (vm) {
+      this.syncWeaponSilencerVisual(this.activeWeaponId);
       vm.muzzleFlashGroup.visible = !(w.id === 'sniper' && this.adsBlend > 0.52);
       vm.muzzleFlashGroup.rotation.z = Math.random() * Math.PI * 2;
-      vm.muzzleFlashLight.intensity = w.id === 'sniper' ? 36 : w.id === 'shotgun' ? 28 : 16;
-      vm.muzzlePoint.getWorldPosition(muzzleWorld);
+      vm.muzzleFlashLight.intensity = isSilenced ? 0 : w.id === 'sniper' ? 36 : w.id === 'shotgun' ? 28 : 16;
+      vm.muzzlePoint.getWorldPosition(_muzzleWorld);
     } else {
-      muzzleWorld.copy(this.camera.position);
+      _muzzleWorld.copy(this.camera.position);
+    }
+
+    if (isSilenced) {
+      const wear = consumeSilencerDurability(this.silencerDurability, w.id);
+      this.silencerDurability = wear.nextDurability;
+      if (wear.broke) {
+        this.silencerAttached = false;
+        this.syncWeaponSilencerVisual(this.activeWeaponId);
+        this.audio.playSilencerBreak();
+        this.spawnImpactSparks(_muzzleWorld, 0x22d3ee, 6, 4.2);
+        this.spawnImpactSparks(_muzzleWorld, 0x9ca3af, 6, 5.2);
+        this.pickupToast = 'Silencer Broke! Find another one';
+        this.pickupToastTimer = 3.0;
+        this.ensureGroundSilencerSupply();
+      }
     }
 
     const spreadRad = THREE.MathUtils.lerp(w.hipSpreadRad, w.adsSpreadRad, this.adsBlend);
@@ -1187,32 +1413,29 @@ export class FriendsHorrorEngine {
     for (let p = 0; p < w.pellets; p++) {
       const sx = (Math.random() - 0.5) * spreadRad * 2;
       const sy = (Math.random() - 0.5) * spreadRad * 2;
-      this.raycaster.setFromCamera(new THREE.Vector2(sx, sy), this.camera);
+      _rayNdc.set(sx, sy);
+      this.raycaster.setFromCamera(_rayNdc, this.camera);
       this.raycaster.far = w.range;
 
       // Test enemy faces first
       const enemyHits = this.raycaster.intersectObjects(enemyMeshes, false);
       let wallDist = w.range;
-      let hitPoint = new THREE.Vector3()
+      _hitPoint
         .copy(this.raycaster.ray.origin)
         .addScaledVector(this.raycaster.ray.direction, w.range);
 
       if (this.builtMap) {
-        const mapHits = this.raycaster.intersectObject(this.builtMap.group, true);
-        for (const mh of mapHits) {
+        const mapHits = this.raycaster.intersectObjects(this.builtMap.staticRayMeshes, true);
+        for (let mhi = 0; mhi < mapHits.length; mhi++) {
+          const mh = mapHits[mhi];
           if (mh.distance > 0.25 && mh.distance < wallDist) {
-            // Skip transparent light beams & dust points
-            if (mh.object instanceof THREE.Points) continue;
-            const mat = (mh.object as THREE.Mesh).material;
-            if (mat && !Array.isArray(mat) && (mat as THREE.Material).transparent && (mat as THREE.Material).depthWrite === false) {
-              continue;
-            }
             wallDist = mh.distance;
-            hitPoint.copy(mh.point);
+            _hitPoint.copy(mh.point);
             break;
           }
         }
       }
+      const hitPoint = _hitPoint;
 
       const closestEnemyHit = enemyHits.find((h) => h.distance < wallDist);
       if (closestEnemyHit) {
@@ -1265,8 +1488,8 @@ export class FriendsHorrorEngine {
         }
       }
 
-      if (p === 0 || w.id === 'shotgun' && p % 2 === 0) {
-        this.spawnTracer(muzzleWorld, hitPoint, w.tracerColor);
+      if (p === 0 || (w.id === 'shotgun' && p % 2 === 0)) {
+        this.spawnTracer(_muzzleWorld, hitPoint, w.tracerColor);
       }
     }
 
@@ -1294,10 +1517,10 @@ export class FriendsHorrorEngine {
     if (wasHeadshot) this.headshots += 1;
     this.audio.playEnemyKill();
     this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.24);
-    const deathPos = new THREE.Vector3(visual.ai.x, 1.65, visual.ai.z);
+    _deathPos.set(visual.ai.x, 1.65, visual.ai.z);
     const accentHex = new THREE.Color(visual.data.accentColor || '#d92632').getHex();
-    this.spawnImpactSparks(deathPos, accentHex, 18, 9.5);
-    this.spawnImpactSparks(deathPos, 0xffe899, 8, 6.5);
+    this.spawnImpactSparks(_deathPos, accentHex, 14, 9.5);
+    this.spawnImpactSparks(_deathPos, 0xffe899, 6, 6.5);
 
     // Drop a glowing ammo crate 45% of the time (or if player is low on ammo!)
     const activeAmmo = this.ammoMap[this.activeWeaponId];
@@ -1305,14 +1528,17 @@ export class FriendsHorrorEngine {
     if (lowAmmo || Math.random() < 0.45) {
       this.spawnAmmoCrateAt(visual.ai.x, visual.ai.z);
     }
+    // 20% chance to drop a fresh tactical silencer when player's is worn or missing
+    if (this.silencerDurability <= 40 && Math.random() < 0.2) {
+      this.spawnSilencerAt(visual.ai.x + 0.65, visual.ai.z - 0.55);
+    }
 
-    // Remove killed enemy cleanly
+    // Remove killed enemy cleanly (textures are cached & reused across spawns)
     this.scene.remove(visual.group);
     this.audio.removeEnemySound(visual.ai.id);
     (visual.faceMesh.material as THREE.Material).dispose();
     (visual.auraMesh.material as THREE.Material).dispose();
     visual.hpBarMat.dispose();
-    visual.texture.dispose();
     this.liveEnemies = this.liveEnemies.filter((e) => e !== visual);
 
     this.pickupToast = wasHeadshot ? `HEADSHOT! Eliminated ${visual.data.name}` : `Eliminated ${visual.data.name}`;
@@ -1335,9 +1561,13 @@ export class FriendsHorrorEngine {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
-    const tex = this.textureLoader.load(data.imageDataUrl);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    let tex = this.enemyTextureCache.get(data.imageDataUrl);
+    if (!tex) {
+      tex = this.textureLoader.load(data.imageDataUrl);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      this.enemyTextureCache.set(data.imageDataUrl, tex);
+    }
 
     // Uploaded image applied directly to the enemy billboard face (supports PNG transparency!)
     const faceMat = new THREE.MeshBasicMaterial({
@@ -1380,8 +1610,7 @@ export class FriendsHorrorEngine {
     // Compact diegetic 3D health bar (hidden until monster takes damage)
     const hpBarGroup = new THREE.Group();
     hpBarGroup.position.set(0, 3.12, 0);
-    const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x090b0f, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
-    const hpBg = new THREE.Mesh(this.hpBgGeo, hpBgMat);
+    const hpBg = new THREE.Mesh(this.hpBgGeo, this.enemyHpBgMat);
     const hpBarMat = new THREE.MeshBasicMaterial({ color: 0xff424f, side: THREE.DoubleSide });
     const hpBarFill = new THREE.Mesh(this.hpFillGeo, hpBarMat);
     hpBarFill.position.z = 0.012;
@@ -1426,6 +1655,7 @@ export class FriendsHorrorEngine {
       hp: maxHp,
       maxHp,
       hitFlashTimer: 0,
+      wasFlashing: false,
       hpBarGroup,
       hpBarFill,
       hpBarMat,
@@ -1599,6 +1829,8 @@ export class FriendsHorrorEngine {
           this.selectWeapon(WEAPON_ORDER[(idx + 1) % WEAPON_ORDER.length]);
         } else if (e.code === 'KeyR') {
           this.startReload();
+        } else if (e.code === 'KeyV') {
+          this.toggleSilencer();
         } else if (e.code === 'KeyF' || e.code === 'KeyC') {
           this.adsToggle = !this.adsToggle;
         }
@@ -1816,21 +2048,18 @@ export class FriendsHorrorEngine {
     // Flicker fluorescent ceiling lights (kept dead in Blackout, dimmed in optional Darker mode!)
     if (this.builtMap) {
       const isBlackout = this.settings.difficulty === 'blackout';
-      const isDarker = !isBlackout && this.isDarkerModeActive();
-      const dimScale = isDarker ? 0.24 : 1;
-      const emisScale = isDarker ? 0.35 : 1;
-      for (let i = 0; i < this.builtMap.flickerLights.length; i++) {
-        const fl = this.builtMap.flickerLights[i];
-        if (isBlackout) {
-          if (fl.light) fl.light.intensity = 0;
-          fl.tubeMat.emissiveIntensity = 0.02;
-          continue;
+      if (!isBlackout) {
+        const isDarker = this.isDarkerModeActive();
+        const dimScale = isDarker ? 0.24 : 1;
+        const emisScale = isDarker ? 0.35 : 1;
+        for (let i = 0; i < this.builtMap.flickerLights.length; i++) {
+          const fl = this.builtMap.flickerLights[i];
+          const wave = Math.sin(this.elapsedTotal * fl.speed + fl.phase);
+          const drop = wave > 0.94 || Math.sin(this.elapsedTotal * 23 + fl.phase * 3) > 0.97 ? 0.25 : 1.0;
+          const intensity = fl.baseIntensity * dimScale * (0.9 + 0.1 * wave) * drop;
+          if (fl.light) fl.light.intensity = intensity;
+          fl.tubeMat.emissiveIntensity = fl.baseEmissive * emisScale * (0.85 + 0.15 * wave) * drop;
         }
-        const wave = Math.sin(this.elapsedTotal * fl.speed + fl.phase);
-        const drop = wave > 0.94 || Math.sin(this.elapsedTotal * 23 + fl.phase * 3) > 0.97 ? 0.25 : 1.0;
-        const intensity = fl.baseIntensity * dimScale * (0.9 + 0.1 * wave) * drop;
-        if (fl.light) fl.light.intensity = intensity;
-        fl.tubeMat.emissiveIntensity = fl.baseEmissive * emisScale * (0.85 + 0.15 * wave) * drop;
       }
       // Subtle ambient dust drift
       this.builtMap.dustPoints.position.y = Math.sin(this.elapsedTotal * 0.25) * 0.18;
@@ -2195,12 +2424,16 @@ export class FriendsHorrorEngine {
       e.auraMesh.position.set(jitterX, 1.72 + bobY, -0.08);
       e.faceMesh.rotation.z = bobEnabled ? Math.sin(e.ai.bobPhase * 0.7) * 0.06 : 0;
 
-      // Hit flash feedback tint when shot
+      // Hit flash feedback tint when shot (only mutate material color on transition)
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer -= dt;
-        (e.faceMesh.material as THREE.MeshBasicMaterial).color.setHex(0xff9999);
-      } else {
+        if (!e.wasFlashing) {
+          (e.faceMesh.material as THREE.MeshBasicMaterial).color.setHex(0xff9999);
+          e.wasFlashing = true;
+        }
+      } else if (e.wasFlashing) {
         (e.faceMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+        e.wasFlashing = false;
       }
 
       _billboardQuat.setFromAxisAngle(_tmpVec.set(0, 1, 0), Math.atan2(this.player.x - e.ai.x, this.player.z - e.ai.z));
@@ -2238,6 +2471,7 @@ export class FriendsHorrorEngine {
 
     // ---- UPDATE SHOOTER VIEWMODEL, AUTO-FIRE, RELOAD, AMMO CRATES & FX ----
     this.weaponRig.visible = this.settings.shooterEnabled;
+    this.handRimLight.visible = this.settings.shooterEnabled;
     if (this.settings.shooterEnabled) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
       this.recoilKick = Math.max(0, this.recoilKick - dt * 5.8);
@@ -2369,6 +2603,28 @@ export class FriendsHorrorEngine {
           this.pickupToastTimer = 2.4;
         }
       }
+
+      // Check ground tactical silencer pickups
+      for (const sil of this.silencerPickups) {
+        if (sil.collected) continue;
+        sil.bobPhase += dt * 2.8;
+        sil.itemMesh.position.y = 0.28 + Math.sin(sil.bobPhase) * 0.07;
+        sil.itemMesh.rotation.y += dt * 1.1;
+        const dist = Math.hypot(sil.x - this.player.x, sil.z - this.player.z);
+        if (dist < 2.1 && this.silencerDurability < MAX_SILENCER_DURABILITY) {
+          sil.collected = true;
+          sil.group.visible = false;
+          this.silencerDurability = MAX_SILENCER_DURABILITY;
+          this.silencerAttached = canWeaponEquipSilencer(this.activeWeaponId);
+          this.syncWeaponSilencerVisual(this.activeWeaponId);
+          this.audio.playSilencerPickup();
+          this.pickupToast = this.silencerAttached
+            ? 'Silencer Equipped! [V] Toggle · Breakable'
+            : 'Silencer Found! [V] on Pistol/SMG/Rifle/AWP';
+          this.pickupToastTimer = 2.8;
+          this.emitHudNow();
+        }
+      }
     }
 
     // Animate fading bullet tracers
@@ -2385,13 +2641,12 @@ export class FriendsHorrorEngine {
       }
     }
 
-    // Animate impact sparks & death bursts
+    // Animate impact sparks & death bursts (scale down to fade using shared color materials)
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.life -= dt;
       if (sp.life <= 0) {
         this.scene.remove(sp.mesh);
-        (sp.mesh.material as THREE.Material).dispose();
         this.sparks.splice(i, 1);
       } else {
         sp.vy -= 16 * dt;
@@ -2400,7 +2655,8 @@ export class FriendsHorrorEngine {
         sp.mesh.position.z += sp.vz * dt;
         sp.mesh.rotation.x += dt * 8;
         sp.mesh.rotation.y += dt * 6;
-        (sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, sp.life / sp.maxLife);
+        const sc = Math.max(0.15, sp.life / sp.maxLife);
+        sp.mesh.scale.setScalar(sc);
       }
     }
 
@@ -2562,6 +2818,7 @@ export class FriendsHorrorEngine {
     const breakerBlips: RadarBlip[] = [];
     const puzzleBlips: RadarBlip[] = [];
     const ammoBlips: RadarBlip[] = [];
+    const silencerBlips: RadarBlip[] = [];
     let tapeBlip: RadarBlip | null = null;
     let doorBlip: RadarBlip | null = null;
     if (this.builtMap && (this.mode === 'escape' || this.mode === 'multiplayer')) {
@@ -2592,6 +2849,9 @@ export class FriendsHorrorEngine {
     if (this.settings.shooterEnabled) {
       for (const ac of this.ammoPickups) {
         if (!ac.collected) ammoBlips.push(this.computeBlip(ac.x, ac.z, '#69ff9c'));
+      }
+      for (const sp of this.silencerPickups) {
+        if (!sp.collected) silencerBlips.push(this.computeBlip(sp.x, sp.z, '#22d3ee'));
       }
     }
 
@@ -2649,6 +2909,10 @@ export class FriendsHorrorEngine {
       kills: this.kills,
       headshots: this.headshots,
       ammoBlips,
+      silencerDurability: this.silencerDurability,
+      silencerAttached: this.silencerAttached && this.silencerDurability > 0 && canWeaponEquipSilencer(this.activeWeaponId),
+      silencerCompatible: canWeaponEquipSilencer(this.activeWeaponId),
+      silencerBlips,
       micEnabled: this.settings.micDetectionEnabled,
       micActive: this.micActive,
       micLoudness: this.micLoudness,
@@ -2683,6 +2947,23 @@ export class FriendsHorrorEngine {
     this.ammoBoxMat.dispose();
     this.ammoStripeMat.dispose();
     this.ammoRingMat.dispose();
+    this.silencerBodyGeo.dispose();
+    this.silencerCollarGeo.dispose();
+    this.silencerBandGeo.dispose();
+    this.silencerRingGeo.dispose();
+    this.silencerBodyMat.dispose();
+    this.silencerCollarMat.dispose();
+    this.silencerBandMat.dispose();
+    this.silencerRingMat.dispose();
+    this.enemyHpBgMat.dispose();
+    for (const tex of this.enemyTextureCache.values()) tex.dispose();
+    this.enemyTextureCache.clear();
+    for (const m of this.sparkMatCache.values()) m.dispose();
+    this.sparkMatCache.clear();
+    if (this.envTexture) {
+      this.envTexture.dispose();
+      this.envTexture = null;
+    }
     this.auraCanvasTex.dispose();
     this.audio.dispose();
     this.renderer.dispose();
